@@ -1,0 +1,84 @@
+package com.rawafid.app
+
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import com.rawafid.app.ui.Actions
+import com.rawafid.app.ui.AppItem
+import com.rawafid.app.ui.C
+import com.rawafid.app.ui.ExitSettings
+import com.rawafid.app.ui.LinkDetails
+import com.rawafid.app.ui.RawafidTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.LocalDate
+
+/** يرسم الشاشات الفعلية ببيانات اختبار، ويحفظها PNG إذا ضُبط RAWAFID_SHOTS. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], application = android.app.Application::class, qualifiers = "ar-ldrtl-w411dp-h891dp-xhdpi")
+class ShotsTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    private var toggles = 0
+    private val act = object : Actions {
+        override fun toggle() { toggles++ }
+        override fun edit(f: (Prefs) -> Prefs) {}
+        override fun speedTest(key: String) {}
+        override fun connectSecond(ssid: String, pass: String?, wpa3: Boolean) {}
+        override fun disconnectSecond() {}
+    }
+    private val links = listOf(
+        LinkUi(1, WIFI, "Wi-Fi 5 GHz", LinkState.UP, rxRate = 7.8e6, txRate = 1.1e6, ping = 18.4, jitter = 2.1, ip = "203.0.113.7"),
+        LinkUi(2, WIFI2, "Wi-Fi 2.4 GHz", LinkState.UP, rxRate = 3.1e6, txRate = .3e6, ping = 27.0, jitter = 4.0, ip = "198.51.100.2"),
+        LinkUi(3, CELLULAR, "Touch", LinkState.UP, metered = true, rxRate = 4.4e6, txRate = .8e6, ping = 41.0, jitter = 9.0, ip = "192.0.2.9", country = "LB"),
+    )
+    private val on = State(true, links, history = (0..89).map { 9e6f + 6e6f * kotlin.math.sin(it / 7f) }, second = SecondWifi.CONNECTED, secondSsid = "Office",
+        usage = (0..13L).associate { LocalDate.now().minusDays(it).toString() to mapOf(WIFI to Usage(3_000_000_000 - it * 150_000_000, 1_000_000), CELLULAR to Usage(700_000_000 + it * 30_000_000, 0)) },
+        events = listOf(Event(System.currentTimeMillis(), "down", WIFI, "Wi-Fi 5 GHz"), Event(System.currentTimeMillis() - 90_000, "up", WIFI, "Wi-Fi 5 GHz"), Event(System.currentTimeMillis() - 200_000_000, "cap80", CELLULAR, "")),
+        prefs = Prefs(rules = mapOf("game" to "ping", "bank" to WIFI)))
+    private val apps = listOf("المتصفح" to "b", "تدفّق" to "t", "لعبة" to "game", "تطبيق البنك" to "bank").mapIndexed { i, (l, p) -> AppItem(p, i, l, null) }
+
+    private fun shot(name: String, dark: Boolean = false, ltr: Boolean = false, ui: @Composable () -> Unit) {
+        rule.mainClock.autoAdvance = false
+        rule.setContent { CompositionLocalProvider(LocalLayoutDirection provides if (ltr) LayoutDirection.Ltr else LayoutDirection.Rtl) { RawafidTheme(if (dark) ThemeMode.DARK else ThemeMode.LIGHT, 0, ui) } }
+        rule.mainClock.advanceTimeBy(1500)
+        rule.onRoot().assertExists()
+        val v = rule.activity.window.decorView
+        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888) // الساعة متوقفة بسبب الحركة المستمرة، فنرسم مباشرة
+        rule.runOnUiThread { v.draw(android.graphics.Canvas(b)) }
+        System.getenv("RAWAFID_SHOTS")?.let { d -> File(d).mkdirs(); File(d, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+    }
+
+    @Test fun home() { shot("home") { Root(on, apps, 0, act) }; rule.onNodeWithTag("power").performClick(); assertEquals(1, toggles) }
+    @Test fun homeDark() = shot("home-dark", true) { Root(on, apps, 0, act) }
+    @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1500dp-xhdpi") fun homeFull() = shot("home-full") { Root(on, apps, 0, act) }
+    @Test fun homeDrop() = shot("home-drop", true) { Root(on.copy(links = listOf(links[0].copy(state = LinkState.DOWN, rxRate = 0.0, ping = null), links[2])), apps, 0, act) }
+    @Test fun homeOff() = shot("home-off") { Root(State(links = links.take(1).map { it.copy(rxRate = 0.0) }), apps, 0, act) }
+    @Test fun homeEmpty() = shot("home-empty") { Root(State(), apps, 0, act) }
+    @Test @Config(qualifiers = "en-ldltr-w360dp-h740dp-xhdpi") fun homeEnglish() = shot("home-en", ltr = true) { Root(on, apps, 0, act) }
+    @Test fun apps() = shot("apps") { Root(on, apps, 0, act, 1) }
+    @Test fun log() = shot("log") { Root(on, apps, 0, act, 2) }
+    @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1500dp-xhdpi") fun settings() = shot("settings") { Root(on, apps, 1_200_000_000, act, 3) }
+    @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1300dp-xhdpi") fun exit() = shot("exit") { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { ExitSettings(on.copy(prefs = Prefs(exit = CELLULAR, sites = mapOf("example.com" to WIFI))), act) } }
+    @Test fun details() = shot("details") { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { LinkDetails(links[0], on.copy(tests = mapOf(WIFI to Result.success(SpeedResult(88e6, 21e6, 91_000_000)))), act) } }
+}

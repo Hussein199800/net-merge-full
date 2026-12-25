@@ -1,0 +1,57 @@
+name: ci
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
+      - run: cd engine && go vet ./... && go test -race -timeout 5m ./...
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - run: ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME scripts/build-engine.sh
+      - run: cd android && ./gradlew --no-daemon testDebugUnitTest assembleRelease assembleDebug assembleDebugAndroidTest
+        env: { RAWAFID_SHOTS: "${{ github.workspace }}/shots" }
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: "android/app/build/outputs/apk/**/*.apk" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screens, path: shots }
+  emulator:
+    needs: apk
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: { api: [29, 34, 36] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: apk }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: bash scripts/emulator-test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "emulator-${{ matrix.api }}", path: emu }

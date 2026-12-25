@@ -1,0 +1,2 @@
+-keep class com.rawafid.go.** { *; }
+-keep class go.** { *; }
