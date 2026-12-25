@@ -68,6 +68,10 @@ fun statusLine(t: Context, s: State): String {
         !s.merging -> t.getString(R.string.w_tap)
         up.isEmpty() -> t.getString(R.string.st_none)
         s.prefs.exit == VPN && s.vpn?.state != LinkState.UP -> t.getString(R.string.vpn_wait)
-        else -> (up.map { Fmt.iso(t.getString(kindName(it.key))) } + if (s.prefs.exit == VPN) listOf("VPN") else emptyList()).joinToString("، ".takeIf { t.resources.configuration.locales[0].language == "ar" } ?: ", ")
+        else -> {
+            // علامة الاتجاه تبقي الأسماء اللاتينية المتجاورة بترتيب القراءة العربي
+            val rtl = t.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            (up.map { t.getString(kindName(it.key)) } + if (s.prefs.exit == VPN) listOf("VPN") else emptyList()).joinToString(if (rtl) "\u200F، " else ", ", if (rtl) "\u200F" else "")
+        }
     }
 }
