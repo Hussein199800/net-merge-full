@@ -26,6 +26,11 @@ s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(3); s.connect(("
 try: s.recv(10); raise SystemExit("FAIL answered")
 except ConnectionRefusedError: print("PASS QUIC refused in %.0f ms"%((time.time()-t)*1000))
 P
-ip -n I link set i1 down; echo "w1 cut"
+ip -n I link set i1 down; t0=$(date +%s%N); echo "w1 cut"
 for i in 1 2 3; do g "$d/x"; done; sleep 6; for i in 1 2; do g "$d/x"; done; cmp "$d/x" "$d/www/f" && echo "PASS after cut"
-grep -i down "$d/log" || { echo "FAIL no down event"; tail -5 "$d/log"; exit 1; }
+# لا تمر حركة عبر w1 بعد القطع، فيكتشفه الفحص الدوري وحده: فحص كل 4 ث ثم تأكيد بمحاولة ثانية. الحد 12 ث
+while ! grep -qi '"\?down' "$d/log"; do
+  [ $(( ($(date +%s%N) - t0) / 1000000000 )) -lt 12 ] || { echo "FAIL no down event"; tail -5 "$d/log"; exit 1; }
+  sleep .1
+done
+echo "PASS down event within $(( ($(date +%s%N) - t0) / 1000000 )) ms"; grep -i -m1 down "$d/log"
