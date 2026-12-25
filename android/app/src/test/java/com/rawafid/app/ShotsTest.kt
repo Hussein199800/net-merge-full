@@ -88,5 +88,8 @@ class ShotsTest {
     @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1300dp-xhdpi") fun logFull() = shot("log-full", true) { Root(on, apps, 41_000_000_000, act, 2) }
     @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1300dp-xhdpi") fun dns() = shot("dns", true) { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { DnsSettings(on.copy(prefs = Prefs(dns = "cloudflare"), dnsTests = mapOf("cloudflare" to 14.2, "google" to 21.0, "quad9" to 33.0, "adguard" to null, "family" to 15.0)), act) } }
     @Test @Config(qualifiers = "ar-ldrtl-w320dp-h600dp-xhdpi") fun homeSmall() = shot("home-small", true) { Root(on, apps, 0, act) }
+    @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1150dp-xhdpi") fun about() = shot("about", true, ltr = false) { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { com.rawafid.app.ui.AboutScreen() } }
+    @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1150dp-xhdpi") fun aboutLight() = shot("aboutLight", false, ltr = false) { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { com.rawafid.app.ui.AboutScreen() } }
+    @Test @Config(qualifiers = "en-ldltr-w360dp-h1150dp-xhdpi") fun aboutEn() = shot("aboutEn", true, ltr = true) { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { com.rawafid.app.ui.AboutScreen() } }
     @Test fun details() = shot("details") { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { LinkDetails(links[0], on.copy(tests = mapOf(WIFI to Result.success(SpeedResult(88e6, 21e6, 91_000_000, 18.0, 96.0)))), act) } }
 }

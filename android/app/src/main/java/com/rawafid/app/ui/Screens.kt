@@ -272,6 +272,7 @@ fun SettingsScreen(s: State, monthCell: Long, a: Actions) = Column(Modifier.fill
     val ctx = LocalContext.current
     fun open(action: String, app: Boolean = false) { runCatching { ctx.startActivity(Intent(action).apply { if (app) data = Uri.fromParts("package", ctx.packageName, null) }) } }
     var dns by rememberSaveable { mutableStateOf(false) }
+    var about by rememberSaveable { mutableStateOf(false) }
     Section(stringResource(R.string.sec_conn))
     Panel(pad = false) {
         LinkRow(stringResource(R.string.dns), dnsName(p.dns)) { dns = true }
@@ -341,11 +342,8 @@ fun SettingsScreen(s: State, monthCell: Long, a: Actions) = Column(Modifier.fill
             Action(stringResource(R.string.import_), Modifier.weight(1f), filled = false) { a.importPrefs() }
         }
     }
-    Section(stringResource(R.string.sec_about))
-    Panel(pad = false) {
-        listOf(R.string.a_speed, R.string.a_drop, R.string.a_vpn, R.string.a_private).forEachIndexed { i, t -> if (i > 0) Hair(); Text(stringResource(t), style = T.small, color = C.ink, modifier = Modifier.padding(16.dp)) }
-    }
-    Text(stringResource(R.string.version, Fmt.iso(BuildConfig.VERSION_NAME)), style = T.small, color = C.mute, modifier = Modifier.padding(6.dp))
+    Panel(pad = false) { LinkRow(stringResource(R.string.about), stringResource(R.string.version, Fmt.iso(BuildConfig.VERSION_NAME))) { about = true } }
     Spacer(Modifier.height(NAV_SPACE))
     if (dns) Sheet({ dns = false }) { DnsSettings(s, a) }
+    if (about) Sheet({ about = false }) { AboutScreen() }
 }

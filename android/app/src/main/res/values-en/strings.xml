@@ -117,7 +117,6 @@
     <string name="a_speed">Each connection uses one line. A single download speeds up when its app opens several connections, as Tadaffuq does.</string>
     <string name="a_drop">When a line drops, new connections move to another. Apps may reopen what was running on it.</string>
     <string name="a_vpn">It uses the phone’s VPN permission with no outside server. It cannot run beside another VPN and supports IPv4 only.</string>
-    <string name="a_private">No account and no tracking. To check lines, the app contacts public Cloudflare, Google and Quad9 servers, and your DNS server if you choose one.</string>
     <string name="version">Version %s</string>
     <string name="vpn_denied">Merging needs your approval of the connection request</string>
     <plurals name="lines_up"><item quantity="one">One line is working</item><item quantity="other">%s lines working together</item></plurals>
@@ -225,4 +224,15 @@
     <string name="export_bad">Could not save the file</string>
     <string name="import_ok">Settings applied</string>
     <string name="import_bad">This is not a NetFusion settings file</string>
+    <string name="about">About</string>
+    <string name="about_d">Uses every internet line on your phone together, with no relay server and no account.</string>
+    <string name="dev">Developer</string>
+    <string name="dev_name">حسين محمد علي الطويل</string>
+    <string name="dev_dua">O Allah, make this work purely for Your sake, and of benefit to everyone who uses it.</string>
+    <string name="dev_ask">Please remember us in your prayers 🤲</string>
+    <string name="privacy">Privacy</string>
+    <string name="privacy_1">No account, no ads, no tracking. Rules and statistics stay on your phone, and the second Wi-Fi password is encrypted.</string>
+    <string name="privacy_2">To check lines, test speed and find your public address, the app contacts public Cloudflare, Google and Quad9 servers, and your DNS server if you choose one.</string>
+    <string name="licenses">Licenses</string>
+    <string name="licenses_d">Uses gVisor under Apache 2.0, and the Inter and Vazirmatn fonts under SIL OFL 1.1.</string>
 </resources>

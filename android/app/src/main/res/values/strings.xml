@@ -117,7 +117,6 @@
     <string name="a_speed">كل اتصال يستخدم خطاً واحداً. التنزيل الواحد يتسارع عندما يفتح البرنامج عدة اتصالات، مثل «تدفّق».</string>
     <string name="a_drop">عند انقطاع خط تنتقل الاتصالات الجديدة إلى غيره، وقد تعيد التطبيقات ما كان مفتوحاً عليه.</string>
     <string name="a_vpn">يعمل عبر إذن VPN في الهاتف دون خادم خارجي. لا يعمل مع VPN آخر في الوقت نفسه، ويدعم IPv4 فقط.</string>
-    <string name="a_private">لا حساب ولا تتبع. لفحص الخطوط يتصل التطبيق بخوادم Cloudflare وGoogle وQuad9 العامة، وبخادم DNS إذا اخترته.</string>
     <string name="version">الإصدار %s</string>
     <string name="vpn_denied">يحتاج الدمج إلى موافقتك على طلب الاتصال</string>
     <plurals name="lines_up"><item quantity="zero">لا خطوط تعمل</item><item quantity="one">خط واحد يعمل</item><item quantity="two">خطّان يعملان معاً</item><item quantity="few">%s خطوط تعمل معاً</item><item quantity="many">%s خطاً تعمل معاً</item><item quantity="other">%s خط تعمل معاً</item></plurals>
@@ -225,4 +224,15 @@
     <string name="export_bad">تعذر حفظ الملف</string>
     <string name="import_ok">طُبقت الإعدادات</string>
     <string name="import_bad">هذا الملف ليس إعدادات NetFusion</string>
+    <string name="about">حول التطبيق</string>
+    <string name="about_d">يستخدم كل خطوط الإنترنت في هاتفك معاً، دون خادم وسيط ودون حساب.</string>
+    <string name="dev">مطوّر التطبيق</string>
+    <string name="dev_name">حسين محمد علي الطويل</string>
+    <string name="dev_dua">اللهم اجعل هذا العمل خالصاً لوجهك الكريم، ونافعاً لكل من يستخدمه.</string>
+    <string name="dev_ask">لا تنسونا من صالح دعائكم 🤲</string>
+    <string name="privacy">الخصوصية</string>
+    <string name="privacy_1">لا حساب ولا إعلانات ولا تتبع. القواعد والإحصائيات محفوظة على هاتفك، وكلمة مرور شبكة Wi-Fi الثانية مشفرة.</string>
+    <string name="privacy_2">لفحص الخطوط وقياس السرعة ومعرفة عنوانك العام يتصل التطبيق بخوادم Cloudflare وGoogle وQuad9 العامة، وبخادم DNS إذا اخترته.</string>
+    <string name="licenses">التراخيص</string>
+    <string name="licenses_d">يستخدم محرك gVisor برخصة Apache 2.0، وخطي Inter وVazirmatn برخصة SIL OFL 1.1.</string>
 </resources>
