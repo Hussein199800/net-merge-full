@@ -82,7 +82,6 @@ class Core(private val app: App) {
     var onTunnelLost: (() -> Unit)? = null
     private var lastRefresh = SystemClock.elapsedRealtime()
 
-    private val networks = Networks(app, { l -> scope.launch { nets = l; pushLinks(); refresh() } }, { s -> _state.update { it.copy(second = s) } })
 
     private val host = object : Host {
         override fun bind(link: Long, fd: Long): Boolean = try {
@@ -97,6 +96,8 @@ class Core(private val app: App) {
         override fun event(kind: String, linkKey: String, linkName: String) { if (kind == "tunnel") { onTunnelLost?.invoke(); return }; scope.launch { record(Event(System.currentTimeMillis(), kind, linkKey, linkName)) } }
     }
     val engine: Engine = Mobile.newEngine(host)
+    // بعد المحرك حتماً: أول حدث شبكة قد يصل قبل اكتمال هذا البناء
+    private val networks = Networks(app, { l -> scope.launch { nets = l; pushLinks(); refresh() } }, { s -> _state.update { it.copy(second = s) } })
 
     init {
         _state.update {

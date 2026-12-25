@@ -67,10 +67,13 @@ class RealTunnelTest {
 
         // الدمج: حركة تطبيق آخر تتوزع على الخطين وتصل كاملة
         val w = rx(WIFI); val c = rx(CELLULAR)
-        repeat(8) { assertEquals(lastError, 1_000_000L, get()) }
+        // ثمانية تنزيلات معاً، كما يفعل مدير تنزيل
+        val sizes = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        List(8) { kotlin.concurrent.thread { sizes += get(3_000_000) } }.forEach { it.join() }
+        assertEquals(lastError, List(8) { 3_000_000L }, sizes.toList())
         val dw = rx(WIFI) - w; val dc = rx(CELLULAR) - c
-        assertTrue("both used: wifi=$dw cell=$dc", dw > 900_000 && dc > 900_000 && dw + dc > 8_000_000)
-        assertTrue("traffic attributed to the app", (core.state.value.apps[other] ?: 0) > 7_000_000)
+        assertTrue("both used: wifi=$dw cell=$dc", dw > 3_000_000 && dc > 3_000_000 && dw + dc > 24_000_000)
+        assertTrue("traffic attributed to the app", (core.state.value.apps[other] ?: 0) > 24_000_000)
         shot("merged")
         step("merged wifi=$dw cell=$dc")
 
@@ -127,7 +130,7 @@ class RealTunnelTest {
         core.edit { it.copy(exit = "", rules = mapOf("com.rawafid.app.test" to CELLULAR)) }
         val w3 = rx(WIFI)
         repeat(3) { assertEquals(lastError, 1_000_000L, get()) }
-        assertTrue("app rule", rx(WIFI) - w3 < 100_000)
+        (rx(WIFI) - w3).let { assertTrue("app rule: $it", it < 100_000) }
         core.edit { it.copy(rules = emptyMap()) }
 
         // انقطاع Wi-Fi وعودته أثناء الدمج
@@ -145,7 +148,7 @@ class RealTunnelTest {
         wait("cap reached") { link(CELLULAR)?.capped == true }
         val c4 = rx(CELLULAR)
         repeat(3) { assertEquals(lastError, 1_000_000L, get()) }
-        assertTrue("cap", rx(CELLULAR) - c4 < 100_000)
+        (rx(CELLULAR) - c4).let { assertTrue("cap: $it", it < 100_000) }
         assertTrue(core.state.value.events.any { it.kind == "capped" })
         core.store.add(day, CELLULAR, Usage(-5_000_000_000, 0))
         core.edit { it.copy(cellCapGb = 0) }

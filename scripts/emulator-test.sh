@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # يشغّل اختبار النفق الحقيقي على محاكٍ متصل، ثم يتأكد أن نسخة release تعمل.
-set -uo pipefail
+set -u
 P=com.rawafid.app; mkdir -p emu; ok=0
 adb install -r -g apk/debug/app-x86_64-debug.apk && adb install -r -t apk/androidTest/debug/*.apk || exit 1
 adb logcat -c
@@ -24,7 +24,7 @@ a=list(map(int,m.groups()));print((a[0]+a[2])//2,(a[1]+a[3])//2)" | xargs -r adb
 tap Start; sleep 12
 adb exec-out screencap -p > emu/release.png
 adb shell ip addr | grep -q 10.111.222.1 && echo "release: tunnel up" || { echo "release: NO TUNNEL"; ok=1; }
-get() { adb shell "content call --uri content://$P.test.traffic --method get --arg 'https://speed.cloudflare.com/__down?bytes=1000000'" | tee /dev/stderr | grep -q "n=1000000"; }
+get() { local r; r=$(adb shell "content call --uri content://$P.test.traffic --method get --arg 'https://speed.cloudflare.com/__down?bytes=1000000'" | tr -d '\r' | cut -c1-300); echo "$r" | grep -aoE "n=[0-9]+|e=.*"; echo "$r" | grep -aq "n=1000000"; }
 get && echo "release: download ok" || { echo "release: DOWNLOAD FAILED"; ok=1; }
 adb logcat -d | grep -A15 "FATAL EXCEPTION" && ok=1
 
