@@ -1,13 +1,11 @@
 <resources>
-    <string name="app_name">روافد</string>
+    <string name="app_name">NetFusion</string>
     <string name="tile">دمج الإنترنت</string>
     <string name="ch_run">حالة الدمج</string>
     <string name="ch_change">تغير الخطوط</string>
     <string name="stop">إيقاف</string>
-    <string name="start">تشغيل</string>
     <string name="tab_home">الرئيسية</string>
     <string name="tab_apps">التطبيقات</string>
-    <string name="tab_log">السجل</string>
     <string name="tab_settings">الإعدادات</string>
     <string name="st_none">لا يوجد خط متصل</string>
     <string name="st_off">الدمج متوقف</string>
@@ -66,7 +64,7 @@
     <string name="backup_sub">يعمل عندما تنقطع بقية الخطوط</string>
     <string name="test_line">قياس سرعة هذا الخط</string>
     <string name="test_all">قياس السرعة</string>
-    <string name="test_note">القياس حقيقي ويستهلك بيانات: قد يتجاوز 100 MB على الخطوط السريعة.</string>
+    <string name="test_note">القياس حقيقي ويستهلك بيانات: حتى نحو 250 MB على الخطوط السريعة.</string>
     <string name="testing">جارٍ القياس…</string>
     <string name="test_fail">تعذر القياس. تحقق من الاتصال</string>
     <string name="test_result">تنزيل %1$s، رفع %2$s</string>
@@ -89,7 +87,7 @@
     <string name="no_match">لا توجد نتيجة</string>
     <string name="last14">آخر 14 يوماً</string>
     <string name="no_usage">يظهر الاستهلاك بعد تشغيل الدمج</string>
-    <string name="usage_note">يحسب ما مر عبر روافد فقط</string>
+    <string name="usage_note">يحسب ما مر عبر NetFusion فقط</string>
     <string name="events">الأحداث</string>
     <string name="no_events">لا انقطاعات مسجلة</string>
     <string name="ev_up">عاد %s</string>
@@ -97,7 +95,7 @@
     <string name="ev_weak">ضعف %s</string>
     <string name="ev_recovered">تحسن %s</string>
     <string name="ev_capped">توقف %s بعد بلوغ حد الشهر</string>
-    <string name="ev_cap80">بلغ %s 80٪ من حد الشهر</string>
+    <string name="ev_cap80">وصل استهلاك %s إلى 80٪ من حد الشهر</string>
     <string name="others_continue">الاتصالات الجديدة على بقية الخطوط</string>
     <string name="no_other_line">لا يوجد خط آخر متاح</string>
     <string name="sec_look">المظهر</string>
@@ -182,7 +180,7 @@
     <string name="dns_enc">تشفير الطلبات</string>
     <string name="dns_enc_d">يخفي أسماء المواقع عن مزود الإنترنت (DoH). أوقفه إذا كان المزود يحجب الخادم.</string>
     <string name="dns_fail">لا يجيب</string>
-    <string name="dns_note">إذا توقف الخادم الذي تختاره فلن تُفتح المواقع حتى تغيّره، فروافد لا يعود إلى خادم المزود دون علمك.</string>
+    <string name="dns_note">إذا توقف الخادم الذي تختاره فلن تُفتح المواقع حتى تغيّره. لا يعود NetFusion إلى خادم المزود دون علمك.</string>
     <string name="dns_private">Private DNS مفعّل في هاتفك (%s) ويتقدم على هذا الاختيار. اجعله «تلقائي» من إعدادات الشبكة.</string>
     <string name="retest">إعادة القياس</string>
     <string name="open_settings">فتح الإعدادات</string>
@@ -192,7 +190,7 @@
     <string name="bg">العمل في الخلفية</string>
     <string name="bg_ok">مسموح دون قيود</string>
     <string name="bg_no">قد يوقفه الهاتف لتوفير البطارية. اضغط للسماح.</string>
-    <string name="lock">منع الاتصال خارج روافد</string>
+    <string name="lock">منع الاتصال خارج NetFusion</string>
     <string name="lock_d">من إعدادات VPN فعّل «VPN دائم» ثم «حظر الاتصالات بدون VPN»، فلا يخرج شيء إذا توقف الدمج.</string>
     <string name="battery">استهلاك البطارية</string>
     <string name="battery_d">يعرضه الهاتف في صفحة معلومات التطبيق</string>
@@ -200,4 +198,31 @@
     <string name="black_d">في السمة الداكنة، ويوفر الطاقة على شاشات OLED</string>
     <plurals name="lines_on"><item quantity="zero">لا خطوط</item><item quantity="one">خط واحد</item><item quantity="two">خطّان</item><item quantity="few">%s خطوط</item><item quantity="many">%s خطاً</item><item quantity="other">%s خط</item></plurals>
     <plurals name="drops"><item quantity="zero">بلا انقطاع</item><item quantity="one">انقطاع واحد</item><item quantity="two">انقطاعان</item><item quantity="few">%s انقطاعات</item><item quantity="many">%s انقطاعاً</item><item quantity="other">%s انقطاع</item></plurals>
+    <string name="total_now">السرعة الإجمالية الآن</string>
+    <string name="power_on">تشغيل الدمج</string>
+    <string name="power_off">إيقاف الدمج</string>
+    <string name="tab_route">التوجيه</string>
+    <string name="tab_stats">الإحصائيات</string>
+    <string name="route_sub">اختر من أي خط يخرج كل موقع وتطبيق</string>
+    <string name="site_auto">كل الخطوط</string>
+    <string name="f_all">الكل</string>
+    <string name="f_rules">المخصصة</string>
+    <string name="f_games">الألعاب</string>
+    <string name="total_used">إجمالي الاستهلاك</string>
+    <string name="peak">أعلى سرعة</string>
+    <string name="cap_left">استهلكت %1$s من حد بيانات الهاتف، والمتبقي %2$s</string>
+    <string name="sec_data">البيانات والخطوط</string>
+    <string name="prio">أولوية الخطوط</string>
+    <string name="prio_d">الاحتياطي يعمل عند انقطاع الخطوط الأساسية فقط</string>
+    <string name="prio_main">أساسي</string>
+    <string name="prio_backup">احتياطي</string>
+    <string name="prio_off">مستبعد</string>
+    <string name="sec_file">نسخة من الإعدادات</string>
+    <string name="file_d">تشمل القواعد والمظهر والحدود. لا تشمل كلمة مرور Wi-Fi ولا سجل الاستهلاك.</string>
+    <string name="export">تصدير</string>
+    <string name="import_">استيراد</string>
+    <string name="export_ok">حُفظت الإعدادات</string>
+    <string name="export_bad">تعذر حفظ الملف</string>
+    <string name="import_ok">طُبقت الإعدادات</string>
+    <string name="import_bad">هذا الملف ليس إعدادات NetFusion</string>
 </resources>

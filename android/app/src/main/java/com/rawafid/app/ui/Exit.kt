@@ -1,12 +1,12 @@
 package com.rawafid.app.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -54,12 +54,11 @@ fun ExitCard(s: State, onClick: () -> Unit) = Panel(onClick = onClick) {
             Text(stringResource(R.string.exit), style = T.head, color = C.ink)
             Text(if (k.isEmpty()) stringResource(R.string.exit_auto) else "${stringResource(kindName(k))} · ${address(s, k)}", style = T.small, color = C.mute)
         }
-        if (s.prefs.sites.isNotEmpty()) Text(Fmt.iso("+${s.prefs.sites.size}"), style = T.head, color = C.accent)
     }
 }
 
 @Composable
-fun ExitSettings(s: State, a: Actions) {
+fun ExitChoices(s: State, a: Actions) {
     val p = s.prefs
     Text(stringResource(R.string.exit), style = T.title, color = C.ink)
     Text(stringResource(R.string.exit_info), style = T.body, color = C.mute)
@@ -73,31 +72,44 @@ fun ExitSettings(s: State, a: Actions) {
     }
     if (p.exit.isNotEmpty()) Text(stringResource(R.string.exit_pin_d), style = T.small, color = C.mute, modifier = Modifier.padding(horizontal = 6.dp))
 
-    Section(stringResource(R.string.sites))
-    Text(stringResource(R.string.sites_d), style = T.small, color = C.mute, modifier = Modifier.padding(horizontal = 6.dp))
-    if (p.sites.isNotEmpty()) Panel(pad = false) {
-        p.sites.entries.forEachIndexed { i, (site, k) ->
-            if (i > 0) Hair()
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(Fmt.iso(site), style = T.body, color = C.ink); Text(stringResource(kindName(k)), style = T.small, color = C.of(k)) }
-                IconButton({ a.edit { it.copy(sites = it.sites - site) } }) { Icon(Icons.Rounded.Close, stringResource(R.string.remove), tint = C.mute) }
+    if (p.exit.isNotEmpty()) StrictSwitch(s, a)
+}
+
+@Composable
+private fun StrictSwitch(s: State, a: Actions) = Panel(pad = false) {
+    SwitchRow(stringResource(R.string.strict), stringResource(R.string.strict_d), s.prefs.strict) { v -> a.edit { it.copy(strict = v) } }
+}
+
+@Composable
+private fun siteTarget(k: String) = when (k) { "auto" -> stringResource(R.string.site_auto); "ping" -> stringResource(R.string.r_ping); else -> stringResource(kindName(k)) }
+@Composable
+private fun siteColor(k: String) = when (k) { "auto" -> C.accent; "ping" -> C.good; else -> C.of(k) }
+
+@Composable
+fun SitesPanel(s: State, a: Actions) {
+    val p = s.prefs
+    var text by rememberSaveable { mutableStateOf("") }
+    var key by rememberSaveable { mutableStateOf(CELLULAR) }
+    val site = siteOf(text)
+    Column(Modifier.fillMaxWidth().glass(22, if (p.sites.isNotEmpty()) C.accent else null).padding(16.dp), Arrangement.spacedBy(10.dp)) {
+        Text(stringResource(R.string.sites), style = T.head, color = C.ink)
+        Text(stringResource(R.string.sites_d), style = T.small, color = C.mute)
+        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), placeholder = { Text(stringResource(R.string.site_hint), style = T.body) }, singleLine = true, shape = RoundedCornerShape(16.dp),
+            isError = text.isNotBlank() && site == null, supportingText = if (text.isNotBlank() && site == null) ({ Text(stringResource(R.string.site_bad), style = T.small) }) else null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+        if (text.isNotBlank()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { (choices(s, "") + "ping" + "auto").forEach { k -> Chip(siteTarget(k), key == k, tint = siteColor(k)) { key = k } } }
+            Action(stringResource(R.string.add), Modifier.fillMaxWidth(), enabled = site != null) {
+                site?.let { d -> a.edit { it.copy(sites = it.sites + (d to key), excluded = it.excluded - key) }; text = "" }
+            }
+        }
+        p.sites.forEach { (d, k) ->
+            Row(Modifier.fillMaxWidth().glass(16, siteColor(k)).padding(start = 14.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Text(Fmt.iso(d), Modifier.weight(1f).padding(vertical = 8.dp), style = T.body, color = C.ink)
+                Text(siteTarget(k), style = T.label, color = siteColor(k))
+                IconButton({ a.edit { it.copy(sites = it.sites - d) } }) { Icon(Icons.Rounded.Close, stringResource(R.string.remove), tint = C.mute) }
             }
         }
     }
-    var text by rememberSaveable { mutableStateOf("") }
-    var key by rememberSaveable { mutableStateOf(CELLULAR) }
-    Panel {
-        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), placeholder = { Text(stringResource(R.string.site_hint), style = T.body) }, singleLine = true, shape = RoundedCornerShape(16.dp),
-            isError = text.isNotBlank() && siteOf(text) == null, supportingText = if (text.isNotBlank() && siteOf(text) == null) ({ Text(stringResource(R.string.site_bad), style = T.small) }) else null,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-        Spacer(Modifier.height(10.dp))
-        Segments(choices(s, "").map { it to stringResource(kindName(it)) }, key) { key = it }
-        Spacer(Modifier.height(10.dp))
-        Action(stringResource(R.string.add), Modifier.fillMaxWidth(), enabled = siteOf(text) != null) {
-            siteOf(text)?.let { d -> a.edit { it.copy(sites = it.sites + (d to key), excluded = it.excluded - key) }; text = "" }
-        }
-    }
-    if (p.exit.isNotEmpty() || p.sites.isNotEmpty()) Panel(pad = false) {
-        SwitchRow(stringResource(R.string.strict), stringResource(R.string.strict_d), p.strict) { v -> a.edit { it.copy(strict = v) } }
-    }
+    if (p.sites.isNotEmpty() && p.exit.isEmpty()) StrictSwitch(s, a)
 }

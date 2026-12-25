@@ -60,7 +60,7 @@ class RealTunnelTest {
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
         wait("internet before merging", 60) { get(1000) == 1000L }
-        val start = dev.wait(Until.findObject(By.text("Start")), 20_000)
+        val start = dev.wait(Until.findObject(By.text("Start merging")), 20_000)
         assertNotNull("start button", start)
         start.click()
         wait("both lines up", 60) { core.state.value.merging && link(WIFI)?.usable == true && link(CELLULAR)?.usable == true }
@@ -190,10 +190,11 @@ class RealTunnelTest {
         wait("speed test", 60) { core.state.value.tests["all"] != null }
         val r = core.state.value.tests["all"]!!.getOrThrow()
         step("speed: $r")
+        assertTrue("speed test cap: $r", r.used < 330_000_000)
         assertTrue("$r", r.idle > 0 && r.load > 0)
         assertTrue("$r", r.down > 1e5 && r.up > 1e5)
 
-        val stop = dev.wait(Until.findObject(By.text("Stop")), 10_000)
+        val stop = dev.wait(Until.findObject(By.text("Stop merging")), 10_000)
         assertNotNull("stop button", stop)
         stop.click()
         wait("stopped") { !core.state.value.merging }

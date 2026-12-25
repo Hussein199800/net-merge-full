@@ -1,13 +1,11 @@
 <resources>
-    <string name="app_name">Rawafid</string>
+    <string name="app_name">NetFusion</string>
     <string name="tile">Merge internet</string>
     <string name="ch_run">Merge status</string>
     <string name="ch_change">Line changes</string>
     <string name="stop">Stop</string>
-    <string name="start">Start</string>
     <string name="tab_home">Home</string>
     <string name="tab_apps">Apps</string>
-    <string name="tab_log">History</string>
     <string name="tab_settings">Settings</string>
     <string name="st_none">No line is connected</string>
     <string name="st_off">Merging is off</string>
@@ -66,7 +64,7 @@
     <string name="backup_sub">Used when the other lines are down</string>
     <string name="test_line">Test this line</string>
     <string name="test_all">Speed test</string>
-    <string name="test_note">The test is real and uses data: it can exceed 100 MB on fast lines.</string>
+    <string name="test_note">The test is real and uses data: up to about 250 MB on fast lines.</string>
     <string name="testing">Testing…</string>
     <string name="test_fail">Test failed. Check the connection</string>
     <string name="test_result">Down %1$s, up %2$s</string>
@@ -89,7 +87,7 @@
     <string name="no_match">No match</string>
     <string name="last14">Last 14 days</string>
     <string name="no_usage">Usage appears after you start merging</string>
-    <string name="usage_note">Counts only traffic through Rawafid</string>
+    <string name="usage_note">Counts only traffic through NetFusion</string>
     <string name="events">Events</string>
     <string name="no_events">No drops recorded</string>
     <string name="ev_up">%s is back</string>
@@ -182,7 +180,7 @@
     <string name="dns_enc">Encrypt requests</string>
     <string name="dns_enc_d">Hides site names from your provider (DoH). Turn it off if the provider blocks the server.</string>
     <string name="dns_fail">No answer</string>
-    <string name="dns_note">If the server you choose stops answering, sites will not open until you change it. Rawafid never falls back to the provider’s server without telling you.</string>
+    <string name="dns_note">If the server you choose stops answering, sites will not open until you change it. NetFusion never falls back to the provider’s server without telling you.</string>
     <string name="dns_private">Private DNS is on in your phone (%s) and overrides this choice. Set it to Automatic in network settings.</string>
     <string name="retest">Measure again</string>
     <string name="open_settings">Open settings</string>
@@ -192,7 +190,7 @@
     <string name="bg">Run in the background</string>
     <string name="bg_ok">Allowed without limits</string>
     <string name="bg_no">The phone may stop it to save battery. Tap to allow.</string>
-    <string name="lock">Block traffic outside Rawafid</string>
+    <string name="lock">Block traffic outside NetFusion</string>
     <string name="lock_d">In VPN settings turn on Always-on VPN, then Block connections without VPN, so nothing goes out if merging stops.</string>
     <string name="battery">Battery use</string>
     <string name="battery_d">Shown by the phone on the app info page</string>
@@ -200,4 +198,31 @@
     <string name="black_d">In the dark theme. Saves power on OLED screens</string>
     <plurals name="lines_on"><item quantity="one">1 line</item><item quantity="other">%s lines</item></plurals>
     <plurals name="drops"><item quantity="one">1 drop</item><item quantity="other">%s drops</item></plurals>
+    <string name="total_now">Total speed now</string>
+    <string name="power_on">Start merging</string>
+    <string name="power_off">Stop merging</string>
+    <string name="tab_route">Routing</string>
+    <string name="tab_stats">Statistics</string>
+    <string name="route_sub">Choose the line each site and app goes out through</string>
+    <string name="site_auto">All lines</string>
+    <string name="f_all">All</string>
+    <string name="f_rules">With rules</string>
+    <string name="f_games">Games</string>
+    <string name="total_used">Total used</string>
+    <string name="peak">Top speed</string>
+    <string name="cap_left">You used %1$s of the mobile data limit. %2$s left</string>
+    <string name="sec_data">Data and lines</string>
+    <string name="prio">Line priority</string>
+    <string name="prio_d">Backup lines work only when the main ones are down</string>
+    <string name="prio_main">Main</string>
+    <string name="prio_backup">Backup</string>
+    <string name="prio_off">Off</string>
+    <string name="sec_file">Settings copy</string>
+    <string name="file_d">Includes rules, appearance and limits. It leaves out the Wi-Fi password and usage history.</string>
+    <string name="export">Export</string>
+    <string name="import_">Import</string>
+    <string name="export_ok">Settings saved</string>
+    <string name="export_bad">Could not save the file</string>
+    <string name="import_ok">Settings applied</string>
+    <string name="import_bad">This is not a NetFusion settings file</string>
 </resources>

@@ -2,6 +2,7 @@ package com.rawafid.app
 
 import android.Manifest
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -18,15 +19,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,10 +54,11 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rawafid.app.ui.Actions
 import com.rawafid.app.ui.AppItem
-import com.rawafid.app.ui.AppsScreen
 import com.rawafid.app.ui.C
 import com.rawafid.app.ui.HomeScreen
-import com.rawafid.app.ui.LogScreen
+import com.rawafid.app.ui.RoutingScreen
+import com.rawafid.app.ui.StatsScreen
+import com.rawafid.app.ui.glass
 import com.rawafid.app.ui.RawafidTheme
 import com.rawafid.app.ui.SettingsScreen
 import com.rawafid.app.ui.T
@@ -62,6 +71,17 @@ class MainActivity : ComponentActivity(), Actions {
         if (it.resultCode == RESULT_OK) core.start(this) else Toast.makeText(this, getString(R.string.vpn_denied), Toast.LENGTH_LONG).show()
     }
     private val notif = registerForActivityResult(ActivityResultContracts.RequestPermission()) { askVpn() } // الدمج يعمل حتى دون إذن الإشعارات
+
+    // نسخ الإعدادات إلى ملف يختاره المستخدم. لا يحوي كلمة مرور Wi-Fi ولا السجل
+    private val save = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u ->
+        if (u != null) done(runCatching { contentResolver.openOutputStream(u, "wt")!!.use { it.write(core.state.value.prefs.toJson().toString(2).toByteArray()) } }.isSuccess, R.string.export_ok, R.string.export_bad)
+    }
+    private val load = registerForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        if (u != null) done(runCatching { contentResolver.openInputStream(u)!!.use { importPrefs(String(it.readNBytesCompat(1 shl 20)))!! }.let { p -> core.edit { p } } }.isSuccess, R.string.import_ok, R.string.import_bad)
+    }
+    private fun done(ok: Boolean, yes: Int, no: Int) = Toast.makeText(this, getString(if (ok) yes else no), Toast.LENGTH_LONG).show()
+    override fun exportPrefs() = save.launch("netfusion-settings.json")
+    override fun importPrefs() = load.launch(arrayOf("*/*"))
 
     override fun attachBaseContext(base: Context) {
         shownLang = base.core.state.value.prefs.lang
@@ -89,7 +109,7 @@ class MainActivity : ComponentActivity(), Actions {
 
     private fun loadApps(): List<AppItem> = packageManager.getInstalledApplications(0)
         .filter { it.packageName != packageName && packageManager.getLaunchIntentForPackage(it.packageName) != null }
-        .map { AppItem(it.packageName, it.uid, it.loadLabel(packageManager).toString(), runCatching { it.loadIcon(packageManager).toBitmap(96, 96).asImageBitmap() }.getOrNull()) }
+        .map { AppItem(it.packageName, it.uid, it.loadLabel(packageManager).toString(), runCatching { it.loadIcon(packageManager).toBitmap(96, 96).asImageBitmap() }.getOrNull(), it.category == ApplicationInfo.CATEGORY_GAME) }
 
     override fun toggle() {
         if (core.state.value.merging) core.stop(this)
@@ -108,15 +128,32 @@ class MainActivity : ComponentActivity(), Actions {
 fun Root(s: State, apps: List<AppItem>?, monthCell: Long, a: Actions, start: Int = 0) {
     var tab by rememberSaveable { mutableIntStateOf(start) }
     androidx.activity.compose.BackHandler(tab != 0) { tab = 0 }
-    Column(Modifier.fillMaxSize().background(C.bg)) {
-        Box(Modifier.weight(1f).statusBarsPadding().align(Alignment.CenterHorizontally).widthIn(max = 640.dp)) {
-            Crossfade(tab, animationSpec = tween(180), label = "tab") { t -> when (t) { 0 -> HomeScreen(s, a); 1 -> AppsScreen(s, apps, a); 2 -> LogScreen(s); else -> SettingsScreen(s, monthCell, a) } }
+    val c = C
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.top, c.bg, c.bg)))) {
+        Box(Modifier.fillMaxSize().statusBarsPadding().align(Alignment.TopCenter).widthIn(max = 640.dp)) {
+            Crossfade(tab, animationSpec = tween(180), label = "tab") { t ->
+                when (t) { 0 -> HomeScreen(s, a); 1 -> RoutingScreen(s, apps, a); 2 -> StatsScreen(s, monthCell); else -> SettingsScreen(s, monthCell, a) }
+            }
         }
-        NavigationBar(containerColor = C.card, tonalElevation = 0.dp) {
-            listOf(Icons.Rounded.Home to R.string.tab_home, Icons.Rounded.Apps to R.string.tab_apps, Icons.Rounded.BarChart to R.string.tab_log, Icons.Rounded.Settings to R.string.tab_settings).forEachIndexed { i, (icon, t) ->
-                NavigationBarItem(tab == i, { tab = i }, { Icon(icon, null) }, label = { Text(stringResource(t), style = T.label) },
-                    colors = NavigationBarItemDefaults.colors(selectedIconColor = C.accent, selectedTextColor = C.accent, indicatorColor = C.accent.copy(alpha = .14f), unselectedIconColor = C.mute, unselectedTextColor = C.mute))
+        // شريط عائم؛ يخفت المحتوى تحته كي تبقى أسماؤه مقروءة
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, c.bg.copy(alpha = .92f), c.bg))).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp), Alignment.Center) {
+            Row(Modifier.widthIn(max = 460.dp).fillMaxWidth().glass(30).padding(5.dp)) {
+                listOf(Icons.Rounded.Home to R.string.tab_home, Icons.AutoMirrored.Rounded.AltRoute to R.string.tab_route, Icons.Rounded.BarChart to R.string.tab_stats, Icons.Rounded.Settings to R.string.tab_settings).forEachIndexed { i, (icon, t) ->
+                    val on = tab == i
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(25.dp)).background(if (on) c.accent.copy(alpha = .16f) else Color.Transparent)
+                        .selectable(on, role = Role.Tab) { tab = i }.padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(icon, null, tint = if (on) c.accent else c.mute)
+                        Text(stringResource(t), style = T.label, color = if (on) c.accent else c.mute, maxLines = 1)
+                    }
+                }
             }
         }
     }
+}
+
+private fun java.io.InputStream.readNBytesCompat(max: Int): ByteArray {
+    val o = java.io.ByteArrayOutputStream()
+    val b = ByteArray(8192)
+    while (o.size() < max) { val n = read(b); if (n < 0) break; o.write(b, 0, n) }
+    return o.toByteArray()
 }

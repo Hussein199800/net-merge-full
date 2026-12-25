@@ -1014,6 +1014,29 @@ func TestScheduler(t *testing.T) {
 	}
 }
 
+func TestSpeedCap(t *testing.T) {
+	e := &Engine{}
+	chunk := func(ctx context.Context, _ *http.Client, n *atomic.Int64) error { // نحو 8 Gbps
+		time.Sleep(time.Millisecond)
+		n.Add(250_000)
+		return ctx.Err()
+	}
+	t0 := time.Now()
+	bps, used, err := e.phase(context.Background(), []*Link{{}}, 7*time.Second, 200e6, chunk)
+	if err != nil || used < 200e6 || used > 260e6 || time.Since(t0) > 3*time.Second || bps < 1e9 {
+		t.Fatal(bps, used, err, time.Since(t0))
+	}
+}
+
+func TestSiteRoutes(t *testing.T) {
+	e := &Engine{cfg: Config{Exit: "wifi", Strict: true, Sites: map[string]string{"a.com": "auto", "b.com": "ping", "c.com": "cellular"}}}
+	for h, want := range map[string]route{"x.a.com": {}, "b.com": {key: "ping"}, "c.com": {key: "cellular", strict: true}, "d.com": {key: "wifi", strict: true}} {
+		if g := e.ruleFor(0, netip.Addr{}, h); g != want {
+			t.Error(h, g)
+		}
+	}
+}
+
 func TestQuality(t *testing.T) {
 	p, j, loss, ok := quality([]float64{10, 20, -1, 30})
 	if p != 20 || j != 10 || loss != 25 || !ok {

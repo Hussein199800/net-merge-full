@@ -1,6 +1,7 @@
 package com.rawafid.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,13 +33,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.rawafid.app.CELLULAR
 import com.rawafid.app.WIFI
 
@@ -53,9 +57,27 @@ fun Section(text: String) = Text(text, style = T.head, color = C.ink, modifier =
 
 @Composable
 fun Panel(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, pad: Boolean = true, content: @Composable ColumnScope.() -> Unit) = Column(
-    modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(C.card).then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+    modifier.fillMaxWidth().glass(22).then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
         .padding(if (pad) 16.dp else 0.dp), content = content,
 )
+
+/** سطح زجاجي: تدرج خفيف وحافة يلمع أعلاها. دون تمويه حي، فهو يثقل الهواتف المتوسطة. */
+@Composable
+fun Modifier.glass(r: Int, tint: Color? = null): Modifier {
+    val c = C
+    val shape = RoundedCornerShape(r.dp)
+    val fill = if (tint == null) listOf(c.soft.copy(alpha = if (c.bg.red < .5f) .62f else 0f).compositeOver(c.card), c.card) else listOf(tint.copy(alpha = .20f).compositeOver(c.card), tint.copy(alpha = .07f).compositeOver(c.card))
+    return clip(shape).background(Brush.verticalGradient(fill)).border(1.dp, Brush.verticalGradient(if (tint == null) listOf(c.edge, c.edge.copy(alpha = c.edge.alpha * .35f)) else listOf(tint.copy(alpha = .6f), tint.copy(alpha = .22f))), shape)
+}
+
+@Composable
+fun Chip(text: String, on: Boolean, icon: ImageVector? = null, tint: Color = C.accent, pick: () -> Unit) = Row(
+    Modifier.heightIn(min = 44.dp).glass(22, if (on) tint else null).selectable(on, role = Role.RadioButton, onClick = pick).padding(horizontal = 14.dp, vertical = 8.dp),
+    Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
+) {
+    if (icon != null) Icon(icon, null, Modifier.size(18.dp), if (on) tint else C.mute)
+    Text(text, style = T.label.copy(fontSize = 15.sp), color = if (on) tint else C.ink)
+}
 
 @Composable
 fun Hair() = HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = C.line)

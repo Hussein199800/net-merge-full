@@ -49,6 +49,7 @@ data class State(
     val history: List<Float> = emptyList(), // تنزيل كلي بايت/ث، نقطة كل ثانية
     val events: List<Event> = emptyList(),
     val usage: Map<String, Map<String, Usage>> = emptyMap(),
+    val days: Map<String, Day> = emptyMap(),
     val apps: Map<Int, Long> = emptyMap(),
     val second: SecondWifi = SecondWifi.UNSUPPORTED,
     val secondSsid: String = "",
@@ -185,10 +186,12 @@ class Core(private val app: App) {
         if (_state.value.merging && sec > 0) links.filter { it.usable }.forEach { l ->
             store.add(day, base(l.key), Usage(up = sec, pingSum = ((l.ping ?: 0.0) * sec).toLong(), pingT = if (l.ping != null) sec else 0))
         }
+        val now = links.sumOf { it.rxRate + it.txRate }
+        if (_state.value.merging && now > (store.peaks[day] ?: 0.0)) store.peaks[day] = now
         checkCap()
         val apps = s.getJSONObject("apps").let { o -> o.keys().asSequence().associate { it.toInt() to o.getLong(it) } }
         _state.update {
-            it.copy(privateDns = networks.privateDns, links = links, apps = apps, usage = copyUsage(), history = if (visible) (it.history + links.sumOf { l -> l.rxRate }.toFloat()).takeLast(90) else it.history)
+            it.copy(privateDns = networks.privateDns, links = links, apps = apps, usage = copyUsage(), days = store.peaks.mapValues { p -> Day(p.value) }, history = if (visible) (it.history + now.toFloat()).takeLast(90) else it.history)
         }
     }
 
@@ -216,6 +219,7 @@ class Core(private val app: App) {
 
     fun setMerging(on: Boolean) {
         _state.update { it.copy(merging = on) }
+        store.wanted = on
         scope.launch { pushLinks(); if (!on) { refresh(); store.saveUsage() }; nudge.trySend(Unit) }
     }
 

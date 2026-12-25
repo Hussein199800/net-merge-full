@@ -84,7 +84,7 @@ data class Prefs(
     val excluded: Set<String> = emptySet(),
     val backup: Set<String> = emptySet(),
     val cellCapGb: Int = 0, // 0 = بلا حد
-    val theme: ThemeMode = ThemeMode.SYSTEM,
+    val theme: ThemeMode = ThemeMode.DARK,
     val accent: Int = 0,
     val lang: String = "",
     val startOnBoot: Boolean = false,
@@ -100,13 +100,27 @@ fun Prefs.toJson(): JSONObject = JSONObject()
     .put("cap", cellCapGb).put("theme", theme.name).put("accent", accent).put("lang", lang).put("boot", startOnBoot).put("notify", notifyChanges)
     .put("dns", dns).put("dnsEnc", dnsEncrypted).put("low", lowPower).put("black", black)
 
+/** يقبل ملف إعدادات صدّره التطبيق فقط، ويتجاهل القيم غير المعروفة. */
+fun importPrefs(text: String): Prefs? = runCatching {
+    val o = JSONObject(text)
+    if (!o.has("mode") || !o.has("rules")) return null
+    val lines = setOf(WIFI, WIFI2, CELLULAR, ETHERNET)
+    val p = prefsFrom(o)
+    p.copy(rules = p.rules.filterValues { it in lines || it == "ping" || it == "nometered" }, exit = p.exit.takeIf { it in lines } ?: "",
+        sites = p.sites.filter { (d, k) -> siteOf(d) == d && (k in lines || k == "ping" || k == "auto") }, cellCapGb = p.cellCapGb.coerceIn(0, 10_000),
+        accent = p.accent.coerceIn(0, 6), lang = p.lang.takeIf { it == "ar" || it == "en" } ?: "", dns = p.dns.takeIf { it in DNS_PRESETS || dnsFrom(it) != null } ?: "")
+}.getOrNull()
+
+/** أعلى سرعة إجمالية في يوم، بايت/ث. */
+data class Day(val peak: Double)
+
 fun prefsFrom(o: JSONObject): Prefs {
     fun set(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map(a::getString).toSet() } ?: emptySet()
     fun map(k: String) = (o.optJSONObject(k) ?: JSONObject()).let { m -> m.keys().asSequence().associateWith { m.getString(it) } }
     return Prefs(
         Mode.entries.find { it.id == o.optString("mode") } ?: Mode.BALANCED,
         map("rules"), o.optString("exit"), o.optBoolean("strict"), map("sites"), set("excluded"), set("backup"),
-        o.optInt("cap"), ThemeMode.entries.find { it.name == o.optString("theme") } ?: ThemeMode.SYSTEM,
+        o.optInt("cap"), ThemeMode.entries.find { it.name == o.optString("theme") } ?: ThemeMode.DARK,
         o.optInt("accent"), o.optString("lang"), o.optBoolean("boot"), o.optBoolean("notify", true),
         o.optString("dns"), o.optBoolean("dnsEnc", true), o.optBoolean("low"), o.optBoolean("black"),
     )

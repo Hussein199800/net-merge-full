@@ -47,6 +47,13 @@ class LogicTest {
         assertEquals(160, w.total); assertEquals(1, w.drops); assertEquals(120, w.up); assertEquals(20.0, w.ping!!, .01)
         assertEquals(null, Usage(1, 1).ping)
     }
+    @Test fun importSettings() {
+        val p = Prefs(Mode.GAMING, mapOf("a.b" to "ping"), sites = mapOf("x.com" to "auto"), cellCapGb = 7, dns = "google")
+        assertEquals(p, importPrefs(p.toJson().toString(2)))
+        assertEquals(null, importPrefs("hello")); assertEquals(null, importPrefs("{}")); assertEquals(null, importPrefs("[1]"))
+        val bad = importPrefs(p.toJson().put("exit", "x").put("dns", "evil").put("cap", -4).put("rules", JSONObject("{\"a\":\"zz\"}")).toString())!!
+        assertEquals("", bad.exit); assertEquals("", bad.dns); assertEquals(0, bad.cellCapGb); assertTrue(bad.rules.isEmpty())
+    }
     @Test fun usable() {
         val l = LinkUi(1, WIFI, "", LinkState.UP)
         assertTrue(l.usable); assertFalse(l.copy(capped = true).usable); assertFalse(l.copy(state = LinkState.DOWN).usable)

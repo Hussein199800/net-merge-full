@@ -59,6 +59,7 @@ class MergeService : VpnService() {
         c.onNetworks = { setUnderlyingNetworks(c.underlying()) }
         c.onEvent = ::announce
         c.setMerging(true)
+        startService(Intent(this, Keeper::class.java))
         val power = getSystemService(PowerManager::class.java)
         updates?.cancel()
         updates = scope.launch {
@@ -92,6 +93,7 @@ class MergeService : VpnService() {
         if (running) core.engine.stopTun()
         running = false
         core.setMerging(false)
+        stopService(Intent(this, Keeper::class.java))
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
         MergeTile.refresh(this)
@@ -133,6 +135,22 @@ class MergeService : VpnService() {
         nm().notify(e.key.hashCode(), Notification.Builder(this, "change").setSmallIcon(R.drawable.ic_stat).setContentIntent(open()).setAutoCancel(true)
             .setContentTitle(ctx.getString(eventText(e.kind), e.name.ifEmpty { ctx.getString(kindName(e.key)) }))
             .setContentText(ctx.getString(if (core.state.value.links.any { it.usable && it.key != e.key }) R.string.others_continue else R.string.no_other_line)).build())
+    }
+}
+
+/**
+ * يعيد الدمج إذا قُتلت العملية. START_STICKY لا يكفي لخدمة VPN: عند موت العملية تزول واجهة tun أولاً،
+ * فيفك النظام ربطه بالخدمة ويسقطها من قائمة إعادة التشغيل. هذه خدمة عادية لا يمسها ذلك.
+ */
+class Keeper : android.app.Service() {
+    override fun onBind(i: Intent?) = null
+    override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+        if (i == null) { // أعادها النظام بعد موت العملية
+            if (!core.store.wanted || VpnService.prepare(this) != null) { stopSelf(); return START_NOT_STICKY }
+            Log.w("rawafid", "process was killed, merging again")
+            try { core.start(this) } catch (e: Exception) { Log.e("rawafid", "restart", e) }
+        }
+        return START_STICKY
     }
 }
 

@@ -19,12 +19,12 @@ func (e *Engine) ruleFor(uid int, dst netip.Addr, host string) route {
 	cfg := e.config()
 	if len(cfg.Sites) > 0 {
 		if k := siteRule(&cfg, host); k != "" {
-			return route{key: k, strict: cfg.Strict}
+			return siteRoute(k, cfg.Strict)
 		}
 		if host == "" || strings.HasSuffix(host, "cloudflare-ech.com") { // اسم ظاهري يخفي الحقيقي
 			if n := e.names.get(dst); len(n) > 0 {
 				if k := siteRule(&cfg, n[0]); k != "" {
-					return route{key: k, strict: cfg.Strict}
+					return siteRoute(k, cfg.Strict)
 				}
 			}
 		}
@@ -33,6 +33,16 @@ func (e *Engine) ruleFor(uid int, dst netip.Addr, host string) route {
 		return route{key: r}
 	}
 	return route{key: cfg.Exit, strict: cfg.Strict && cfg.Exit != ""}
+}
+
+// siteRoute قاعدة موقع: خط بعينه، أو ping، أو auto أي كل الخطوط حتى مع عنوان خروج عام.
+func siteRoute(k string, strict bool) route {
+	if k == "auto" {
+		return route{}
+	}
+	r := route{key: k}
+	r.strict = strict && r.pinned()
+	return r
 }
 
 // pinned هل القاعدة خط بعينه؟

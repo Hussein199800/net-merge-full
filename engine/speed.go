@@ -15,6 +15,9 @@ import (
 
 const speedHost = "https://speed.cloudflare.com"
 
+// سقف ما يستهلكه القياس. دونه يبتلع خط 5G سريع أكثر من 1 GB من الباقة في ثوانٍ.
+const maxDown, maxUp = 200e6, 50e6
+
 // httpClient عميل تمر كل طلباته، ومنها DNS، عبر الخط المحدد.
 func (e *Engine) httpClient(l *Link) *http.Client {
 	res := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -79,8 +82,8 @@ func (e *Engine) SpeedTest(ctx context.Context, ids []int64) (SpeedResult, error
 	r.Idle = e.pingUnder(ctx, ls, 1200*time.Millisecond)
 	lctx, stop := context.WithTimeout(ctx, 6500*time.Millisecond)
 	load := make(chan float64, 1)
-	go func() { time.Sleep(1500 * time.Millisecond); load <- e.pingUnder(lctx, ls, 5*time.Second) }()
-	d, n, err := e.phase(ctx, ls, 7*time.Second, func(ctx context.Context, c *http.Client, cnt *atomic.Int64) error {
+	go func() { time.Sleep(600 * time.Millisecond); load <- e.pingUnder(lctx, ls, 5*time.Second) }()
+	d, n, err := e.phase(ctx, ls, 7*time.Second, maxDown, func(ctx context.Context, c *http.Client, cnt *atomic.Int64) error {
 		req, _ := http.NewRequestWithContext(ctx, "GET", speedHost+"/__down?bytes=50000000", nil)
 		resp, err := c.Do(req)
 		if err != nil {
@@ -99,7 +102,7 @@ func (e *Engine) SpeedTest(ctx context.Context, ids []int64) (SpeedResult, error
 	if err != nil {
 		return r, err
 	}
-	u, n, _ := e.phase(ctx, ls, 5*time.Second, func(ctx context.Context, c *http.Client, cnt *atomic.Int64) error {
+	u, n, _ := e.phase(ctx, ls, 5*time.Second, maxUp, func(ctx context.Context, c *http.Client, cnt *atomic.Int64) error {
 		body := io.TeeReader(io.LimitReader(zeros{}, 25e6), adder{cnt})
 		req, _ := http.NewRequestWithContext(ctx, "POST", speedHost+"/__up", body)
 		req.ContentLength = 25e6
@@ -147,8 +150,9 @@ func (e *Engine) pingUnder(ctx context.Context, ls []*Link, d time.Duration) flo
 	return all[len(all)/2]
 }
 
-// phase يشغّل 4 اتصالات لكل خط ويقيس بعد أول ثانية ونصف (تجاهل بداية TCP البطيئة).
-func (e *Engine) phase(ctx context.Context, ls []*Link, d time.Duration, f func(context.Context, *http.Client, *atomic.Int64) error) (float64, int64, error) {
+// phase يشغّل 4 اتصالات لكل خط ويقيس بعد أول ثانية ونصف (تجاهل بداية TCP البطيئة)،
+// أو بعد خُمس السقف على الخطوط السريعة. يتوقف عند السقف أو انتهاء المدة.
+func (e *Engine) phase(ctx context.Context, ls []*Link, d time.Duration, limit int64, f func(context.Context, *http.Client, *atomic.Int64) error) (float64, int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 	var cnt atomic.Int64
@@ -177,24 +181,45 @@ func (e *Engine) phase(ctx context.Context, ls []*Link, d time.Duration, f func(
 	}
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
-	select {
-	case <-time.After(1500 * time.Millisecond):
-	case <-done:
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	start := time.Now()
+	var b0 int64
+	var t0, end time.Time
+loop:
+	for {
+		select {
+		case <-done:
+			break loop
+		case <-tick.C:
+			v := cnt.Load()
+			if t0.IsZero() && (time.Since(start) > 1500*time.Millisecond || v >= limit/5) {
+				b0, t0 = v, time.Now()
+			}
+			if v >= limit {
+				end = time.Now()
+				cancel()
+				break loop
+			}
+		}
 	}
-	b0, t0 := cnt.Load(), time.Now()
+	if end.IsZero() {
+		end = time.Now()
+	}
+	last := cnt.Load()
 	<-done
 	n := cnt.Load()
-	el := time.Since(t0).Seconds()
+	el := end.Sub(t0).Seconds()
 	if n == 0 {
 		if first == nil {
 			first = errors.New("no data received")
 		}
 		return 0, 0, first
 	}
-	if el < 0.2 {
+	if t0.IsZero() || el < 0.05 {
 		return 0, n, errors.New("test ended early")
 	}
-	return float64(n-b0) * 8 / el, n, nil
+	return float64(last-b0) * 8 / el, n, nil
 }
 
 type adder struct{ n *atomic.Int64 }

@@ -32,6 +32,14 @@ class Store(ctx: Context) {
         }
     }.getOrDefault(mutableMapOf())
 
+    /** المستخدم يريد الدمج عاملاً. يبقى بعد موت العملية، ويقرؤه [Keeper]. */
+    var wanted: Boolean
+        get() = sp.getBoolean("wanted", false)
+        set(v) = sp.edit().putBoolean("wanted", v).apply()
+
+    /** يوم → أعلى سرعة إجمالية (بايت/ث). */
+    val peaks: MutableMap<String, Double> = runCatching { JSONObject(sp.getString("peaks", "{}")!!).let { o -> o.keys().asSequence().associateWithTo(mutableMapOf()) { o.getDouble(it) } } }.getOrDefault(mutableMapOf())
+
     fun add(day: String, key: String, u: Usage) {
         val m = usage.getOrPut(day) { mutableMapOf() }
         m[key] = (m[key] ?: Usage()) + u
@@ -40,6 +48,8 @@ class Store(ctx: Context) {
     fun saveUsage() {
         val oldest = LocalDate.now().minusDays(62).toString()
         usage.keys.removeAll { it < oldest }
+        peaks.keys.removeAll { it < oldest }
+        sp.edit().putString("peaks", JSONObject(peaks as Map<*, *>).toString()).apply()
         val o = JSONObject()
         usage.forEach { (d, m) -> o.put(d, JSONObject().also { x -> m.forEach { (k, u) -> x.put(k, JSONArray(listOf(u.rx, u.tx, u.up, u.drops, u.pingSum, u.pingT))) } }) }
         replace(usageFile, o.toString())

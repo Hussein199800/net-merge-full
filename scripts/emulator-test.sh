@@ -3,6 +3,15 @@
 set -u
 P=com.rawafid.app; mkdir -p emu; ok=0
 adb install -r -g apk/debug/app-x86_64-debug.apk && adb install -r -t apk/androidTest/debug/*.apk || exit 1
+# بعض صور المحاكي لا تشغّل بيانات الهاتف بعد الإقلاع؛ نتأكد من وجودها قبل اختبار الدمج
+cell() { for i in $(seq 25); do adb shell dumpsys connectivity | grep -E "NetworkAgentInfo.*CELLULAR|NetworkAgentInfo.*MOBILE" | grep -q "CONNECTED" && return 0; sleep 1; done; return 1; }
+adb shell svc data enable; adb shell svc wifi disable
+if ! cell; then
+  echo "emulator: no mobile data, toggling airplane mode"
+  adb shell cmd connectivity airplane-mode enable; sleep 3; adb shell cmd connectivity airplane-mode disable
+  cell && echo "emulator: mobile data is up" || { echo "emulator: STILL NO MOBILE DATA"; adb shell dumpsys telephony.registry | grep -E "mServiceState|mDataConnectionState|mDataActivity" | cut -c1-300; }
+fi
+adb shell svc wifi enable; sleep 5
 adb logcat -c
 adb shell am instrument -w $P.test/androidx.test.runner.AndroidJUnitRunner | tee emu/result.txt
 grep -q "^OK (" emu/result.txt || ok=1
@@ -19,9 +28,9 @@ sleep 8
 tap() { adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb shell cat /sdcard/u.xml | python3 -c "
 import re,sys
 m=re.search(r'text=\"$1\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',sys.stdin.read())
-if not m: sys.exit('no $1 button')
+if not m: sys.exit('no button')
 a=list(map(int,m.groups()));print((a[0]+a[2])//2,(a[1]+a[3])//2)" | xargs -r adb shell input tap; }
-tap Start; sleep 12
+tap "Start merging"; sleep 12
 adb exec-out screencap -p > emu/release.png
 adb shell ip addr | grep -q 10.111.222.1 && echo "release: tunnel up" || { echo "release: NO TUNNEL"; ok=1; }
 get() { local r; r=$(adb shell "content call --uri content://$P.test.traffic --method get --arg 'https://speed.cloudflare.com/__down?bytes=1000000'" | tr -d '\r' | cut -c1-300); echo "$r" | grep -aoE "n=[0-9]+|e=.*"; echo "$r" | grep -aq "n=1000000"; }

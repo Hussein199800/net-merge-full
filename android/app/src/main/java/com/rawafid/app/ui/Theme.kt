@@ -29,7 +29,7 @@ val Face = FontFamily(
 
 @Immutable
 data class Palette(
-    val bg: Color, val card: Color, val soft: Color, val ink: Color, val mute: Color, val line: Color, val accent: Color, val onAccent: Color,
+    val bg: Color, val top: Color, val card: Color, val edge: Color, val sheet: Color, val soft: Color, val ink: Color, val mute: Color, val line: Color, val accent: Color, val onAccent: Color,
     val wifi: Color, val wifi2: Color, val eth: Color, val cell: Color, val warn: Color, val bad: Color, val good: Color,
 ) {
     fun of(key: String) = when { key.startsWith(CELLULAR) -> cell; key == WIFI2 -> wifi2; key.startsWith(WIFI) -> wifi; else -> eth }
@@ -37,7 +37,8 @@ data class Palette(
 
 /** لون التمييز: (فاتح، داكن). */
 val ACCENTS = listOf(
-    Color(0xFF0B7F63) to Color(0xFF34D6AE), Color(0xFF1B5FC4) to Color(0xFF6CB2FF),
+    Color(0xFF0A7190) to Color(0xFF62D9F5), Color(0xFF0B7F63) to Color(0xFF34D6AE),
+    Color(0xFF1B5FC4) to Color(0xFF6CB2FF),
     Color(0xFF6A3FCB) to Color(0xFFB79DFF), Color(0xFFB0325F) to Color(0xFFFF8FB1),
     Color(0xFFA85008) to Color(0xFFFFB26B), Color(0xFF142B4A) to Color(0xFF9DB8DE),
 )
@@ -45,11 +46,13 @@ val ACCENTS = listOf(
 fun palette(dark: Boolean, accent: Int, black: Boolean = false): Palette {
     val a = ACCENTS.getOrElse(accent) { ACCENTS[0] }
     return if (dark) Palette(
-        if (black) Color.Black else Color(0xFF0B0F15), if (black) Color(0xFF10141A) else Color(0xFF171C24), Color(0xFF222933), Color(0xFFF1F4F8), Color(0xFF9AA5B3), Color(0xFF29313C), a.second, Color(0xFF06131F),
-        Color(0xFF34D6AE), Color(0xFFB79DFF), Color(0xFF6CB2FF), Color(0xFFFFC266), Color(0xFFFFC266), Color(0xFFFF9AA0), Color(0xFF5FDDA6),
+        if (black) Color.Black else Color(0xFF04060D), if (black) Color.Black else Color(0xFF0D1526), Color(0xFF111927), Color(0x24FFFFFF), if (black) Color(0xFF070A10) else Color(0xFF0A101C),
+        Color(0xFF1D2636), Color(0xFFF2F6FB), Color(0xFF9DAABD), Color(0xFF232D3E), a.second, Color(0xFF04121A),
+        Color(0xFF5AD7F5), Color(0xFFB98AFF), Color(0xFF5BE49B), Color(0xFFFFB84D), Color(0xFFFFC266), Color(0xFFFF8F98), Color(0xFF5BE49B),
     ) else Palette(
-        Color(0xFFF2F4F8), Color.White, Color(0xFFE8ECF2), Color(0xFF0F1B2D), Color(0xFF5A6677), Color(0xFFE4E8EE), a.first, Color.White,
-        Color(0xFF12A583), Color(0xFF7C55DD), Color(0xFF2F7BE5), Color(0xFFE59A1F), Color(0xFF8A5600), Color(0xFFB3261E), Color(0xFF0B7A50),
+        Color(0xFFEFF3F9), Color(0xFFE3ECF7), Color.White, Color(0x140F1B2D), Color(0xFFF4F6FA),
+        Color(0xFFE6EBF3), Color(0xFF0F1B2D), Color(0xFF55627A), Color(0xFFE2E7EF), a.first, Color.White,
+        Color(0xFF1693B5), Color(0xFF7C55DD), Color(0xFF17935A), Color(0xFFDD8A0C), Color(0xFF8A5600), Color(0xFFB3261E), Color(0xFF0B7A50),
     )
 }
 
@@ -73,7 +76,7 @@ fun RawafidTheme(mode: ThemeMode, accent: Int, black: Boolean = false, content: 
     val p = palette(dark, accent, black)
     val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
         primary = p.accent, onPrimary = p.onAccent, background = p.bg, onBackground = p.ink, surface = p.card, onSurface = p.ink,
-        surfaceVariant = p.soft, onSurfaceVariant = p.mute, outline = p.mute, outlineVariant = p.line, surfaceContainerLow = p.card,
+        surfaceVariant = p.soft, onSurfaceVariant = p.mute, outline = p.mute, outlineVariant = p.line, surfaceContainerLow = p.sheet,
         surfaceContainerHigh = p.card, surfaceContainerHighest = p.soft, surfaceContainer = p.card, error = p.bad,
     )
     CompositionLocalProvider(LocalPalette provides p) {
