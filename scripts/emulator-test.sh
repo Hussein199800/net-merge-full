@@ -3,15 +3,9 @@
 set -u
 P=com.rawafid.app; mkdir -p emu; ok=0
 adb install -r -g apk/debug/app-x86_64-debug.apk && adb install -r -t apk/androidTest/debug/*.apk || exit 1
-# بعض صور المحاكي لا تشغّل بيانات الهاتف بعد الإقلاع؛ نتأكد من وجودها قبل اختبار الدمج
-cell() { for i in $(seq 25); do adb shell dumpsys connectivity | grep -E "NetworkAgentInfo.*CELLULAR|NetworkAgentInfo.*MOBILE" | grep -q "CONNECTED" && return 0; sleep 1; done; return 1; }
-adb shell svc data enable; adb shell svc wifi disable
-if ! cell; then
-  echo "emulator: no mobile data, toggling airplane mode"
-  adb shell cmd connectivity airplane-mode enable; sleep 3; adb shell cmd connectivity airplane-mode disable
-  cell && echo "emulator: mobile data is up" || { echo "emulator: STILL NO MOBILE DATA"; adb shell dumpsys telephony.registry | grep -E "mServiceState|mDataConnectionState|mDataActivity" | cut -c1-300; }
-fi
-adb shell svc wifi enable; sleep 5
+# للتشخيص فقط: هل بيانات الهاتف متصلة في هذه الصورة؟ لا نطفئ Wi-Fi هنا، فذلك علّق محاكي Android 14
+timeout 20 adb shell svc data enable
+timeout 20 adb shell dumpsys telephony.registry | grep -oE "mDataConnectionState=[0-9-]+|mDataRegState=[0-9]+\([A-Z_]+\)" | sort | uniq -c
 adb logcat -c
 timeout 480 adb shell am instrument -w $P.test/androidx.test.runner.AndroidJUnitRunner | tee emu/result.txt
 grep -q "^OK (" emu/result.txt || ok=1
