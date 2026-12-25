@@ -5,12 +5,13 @@ import (
 	"encoding/binary"
 	"io"
 	"net/netip"
-	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
+
+var zeroAddr netip.Addr
 
 func dnsServers(l *Link) []string {
 	return append(append([]string{}, l.Info().DNS...), "1.1.1.1", "8.8.8.8")
@@ -18,32 +19,35 @@ func dnsServers(l *Link) []string {
 
 // resolve يمرر استعلام DNS كما هو إلى خوادم الخط، ويستعين بخط آخر إذا تأخر الرد 700ms.
 func (e *Engine) resolve(q []byte, uid int, tcp bool) []byte {
+	host, typ := question(q)
+	if typ == dnsmessage.TypeAAAA {
+		return reply(q, dnsmessage.RCodeSuccess) // النفق IPv4 فقط: جواب فارغ فوري بدل عنوان لن يعمل
+	}
 	ctx, cancel := context.WithTimeout(e.ctx, 6*time.Second)
 	defer cancel()
 	out := make(chan []byte, 8)
 	tried := map[*Link]bool{}
-	host := questionName(q)
-	rule := e.ruleForName(uid, host) // من الخط نفسه كي يناسب العنوان المُعاد موقع الخروج
-	launch := func() {
+	rule := e.ruleFor(uid, netip.Addr{}, host) // من الخط نفسه كي يناسب العنوان المُعاد موقع الخروج
+	rule.dns = true
+	d := e.config().DNS
+	launch := func() error {
 		l, err := e.pick(rule, true, 53, tried)
 		if err != nil {
-			return
+			return err
 		}
 		tried[l] = true
 		go func() {
-			for _, s := range dnsServers(l) {
-				if a := e.ask(ctx, l, s, q, tcp); a != nil {
-					out <- a
-					return
-				}
-				if ctx.Err() != nil {
-					return
-				}
+			if a := e.lookup(ctx, l, d, q, tcp); a != nil {
+				out <- a
+			} else if ctx.Err() == nil {
+				l.wake()
 			}
-			l.wake()
 		}()
+		return nil
 	}
-	launch()
+	if launch() == errBlocked {
+		return reply(q, dnsmessage.RCodeServerFailure)
+	}
 	t := time.NewTicker(700 * time.Millisecond)
 	defer t.Stop()
 	for {
@@ -91,6 +95,9 @@ func (e *Engine) ask(ctx context.Context, l *Link, server string, q []byte, tcp 
 			return nil
 		}
 		if n >= 12 && b[0] == q[0] && b[1] == q[1] {
+			if rc := b[3] & 15; rc == 2 || rc == 5 {
+				return nil // الخادم عاجز أو يرفض: جرّب التالي
+			}
 			return b[:n]
 		}
 	}
@@ -111,13 +118,13 @@ func writeFrame(w io.Writer, b []byte) error {
 	return err
 }
 
-// nameCache آخر اسم أعاد كل عنوان، لتطبيق قواعد المواقع. في الذاكرة فقط ولا يُحفظ أبداً.
+// nameCache آخر الأسماء التي أعادت كل عنوان، الأحدث أولاً، لتطبيق قواعد المواقع. في الذاكرة فقط ولا يُحفظ أبداً.
 type nameCache struct {
 	mu sync.Mutex
-	m  map[netip.Addr]string
+	m  map[netip.Addr][]string
 }
 
-func (c *nameCache) get(a netip.Addr) string { c.mu.Lock(); defer c.mu.Unlock(); return c.m[a] }
+func (c *nameCache) get(a netip.Addr) []string { c.mu.Lock(); defer c.mu.Unlock(); return c.m[a] }
 
 func (c *nameCache) learn(host string, answer []byte) {
 	if host == "" {
@@ -130,7 +137,7 @@ func (c *nameCache) learn(host string, answer []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.m == nil || len(c.m) > 8192 {
-		c.m = map[netip.Addr]string{}
+		c.m = map[netip.Addr][]string{}
 	}
 	for {
 		h, err := p.AnswerHeader()
@@ -147,18 +154,36 @@ func (c *nameCache) learn(host string, answer []byte) {
 		if err != nil {
 			return
 		}
-		c.m[netip.AddrFrom4(r.A)] = host
+		a := netip.AddrFrom4(r.A)
+		names := []string{host}
+		for _, x := range c.m[a] {
+			if x != host && len(names) < 4 {
+				names = append(names, x)
+			}
+		}
+		c.m[a] = names
 	}
 }
 
-func questionName(q []byte) string {
+func question(q []byte) (string, dnsmessage.Type) {
 	var p dnsmessage.Parser
 	if _, err := p.Start(q); err != nil {
-		return ""
+		return "", 0
 	}
 	x, err := p.Question()
 	if err != nil {
-		return ""
+		return "", 0
 	}
-	return strings.ToLower(strings.TrimSuffix(x.Name.String(), "."))
+	return cleanHost(x.Name.String()), x.Type
+}
+
+func reply(q []byte, rc dnsmessage.RCode) []byte {
+	var m dnsmessage.Message
+	if m.Unpack(q) != nil {
+		return nil
+	}
+	m.Response, m.RecursionAvailable, m.RCode = true, true, rc
+	m.Answers, m.Authorities, m.Additionals = nil, nil, nil
+	b, _ := m.Pack()
+	return b
 }

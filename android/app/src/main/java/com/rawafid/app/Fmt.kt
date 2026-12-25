@@ -34,3 +34,20 @@ fun kindName(key: String) = when {
     key.startsWith(WIFI) -> R.string.k_wifi
     else -> R.string.k_eth
 }
+
+fun gradeName(g: Grade) = when (g) { Grade.EXCELLENT -> R.string.g_excellent; Grade.GOOD -> R.string.g_good; Grade.FAIR -> R.string.g_fair; Grade.POOR -> R.string.g_poor }
+
+fun stateName(l: LinkUi) = when {
+    l.excluded -> R.string.s_excluded
+    l.capped -> R.string.s_capped
+    l.state == LinkState.LOGIN -> R.string.s_login
+    l.state == LinkState.DOWN -> R.string.s_down
+    l.state == LinkState.CHECKING -> R.string.s_checking
+    l.backup -> R.string.s_backup
+    else -> R.string.s_up
+}
+
+fun duration(c: android.content.Context, sec: Long): String {
+    val m = sec / 60
+    return if (m < 60) c.getString(R.string.dur_m, "$m") else c.getString(R.string.dur_hm, "${m / 60}", "${m % 60}")
+}

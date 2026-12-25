@@ -12,11 +12,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,6 +62,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -72,6 +76,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rawafid.app.Fmt
+import com.rawafid.app.Grade
 import com.rawafid.app.LinkState
 import com.rawafid.app.LinkUi
 import com.rawafid.app.Mode
@@ -80,7 +85,12 @@ import com.rawafid.app.R
 import com.rawafid.app.SecondWifi
 import com.rawafid.app.SpeedResult
 import com.rawafid.app.State
+import com.rawafid.app.bestLink
+import com.rawafid.app.grade
+import com.rawafid.app.gradeName
 import com.rawafid.app.kindName
+import com.rawafid.app.score
+import com.rawafid.app.stateName
 import java.time.LocalDate
 
 /** أوامر الشاشات؛ تفصلها عن المحرك فتُختبر وحدها. */
@@ -88,6 +98,7 @@ interface Actions {
     fun toggle()
     fun edit(f: (Prefs) -> Prefs)
     fun speedTest(key: String)
+    fun testDns()
     fun connectSecond(ssid: String, pass: String?, wpa3: Boolean)
     fun disconnectSecond()
 }
@@ -134,7 +145,8 @@ fun HomeScreen(s: State, a: Actions) {
         ExitCard(s) { exit = true }
 
         Section(stringResource(R.string.lines))
-        s.links.forEach { LinkCard(it) { open = it.key } }
+        val best = bestLink(s.links)
+        s.links.forEach { LinkCard(it, it === best) { open = it.key } }
         if (!s.merging && s.links.none { it.key.startsWith("cellular") }) Text(stringResource(R.string.cell_waits), style = T.small, color = C.mute, modifier = Modifier.padding(horizontal = 6.dp))
         SecondCard(s) { second = true }
         Panel(onClick = { test = true }) {
@@ -165,22 +177,25 @@ private fun Note(text: String) = Row(Modifier.fillMaxWidth().clip(RoundedCornerS
 @Composable
 private fun River(s: State, toggle: () -> Unit, open: (String) -> Unit) {
     val links = s.links.take(4)
-    val total = links.sumOf { it.rxRate }
+    val rx = s.links.sumOf { it.rxRate }
+    val tx = s.links.sumOf { it.txRate }
+    val total = rx + tx
     val c = C
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val moving = s.merging && total > 2000
     val phase = if (moving) rememberInfiniteTransition(label = "flow").animateFloat(0f, 1f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "p").value else 0f
-    val widths = links.map { l -> animateFloatAsState(if (!l.usable) 2f else (5 + 17 * (l.rxRate * 8 / 1e6 / 60).coerceIn(0.0, 1.0)).toFloat(), tween(700), label = "w").value }
+    val widths = links.map { l -> animateFloatAsState(if (!l.usable) 2f else (5 + 17 * ((l.rxRate + l.txRate) * 8 / 1e6 / 60).coerceIn(0.0, 1.0)).toFloat(), tween(700), label = "w").value }
     val trunk by animateFloatAsState((8 + 26 * (total * 8 / 1e6 / 120).coerceIn(0.0, 1.0)).toFloat(), tween(700), label = "t")
     val btn by animateColorAsState(if (s.merging) c.accent else c.card, label = "b")
 
-    Panel {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.card)
+        .background(Brush.verticalGradient(listOf(c.accent.copy(if (s.merging) .02f else 0f), c.accent.copy(if (s.merging) .13f else .05f)))).padding(16.dp)) {
         if (links.isNotEmpty()) Row(Modifier.fillMaxWidth()) {
             links.forEach { l ->
                 Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { open(l.key) }.padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Badge(linkIcon(l.key), if (l.state == LinkState.DOWN) c.bad else if (l.usable) c.of(l.key) else c.mute, 48)
                     Text(stringResource(kindName(l.key)), style = T.label, color = c.ink, textAlign = TextAlign.Center)
-                    Text(Fmt.iso(Fmt.mbps(l.rxRate)), style = T.head, color = if (l.usable) c.ink else c.mute)
+                    Text(Fmt.iso(Fmt.mbps(l.rxRate + l.txRate)), style = T.head, color = if (l.usable) c.ink else c.mute)
                 }
             }
         }
@@ -196,12 +211,12 @@ private fun River(s: State, toggle: () -> Unit, open: (String) -> Unit) {
                     val w = widths[i].dp.toPx()
                     drawPath(p, if (l.state == LinkState.DOWN) c.bad.copy(.6f) else c.of(l.key).copy(if (on) 1f else .25f),
                         style = Stroke(if (on) w else 3.dp.toPx(), cap = StrokeCap.Round, pathEffect = if (l.usable) null else PathEffect.dashPathEffect(floatArrayOf(4f, 22f))))
-                    if (moving && on && l.rxRate > 1000) drawPath(p, Color.White.copy(.55f), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round,
+                    if (moving && on && l.rxRate + l.txRate > 1000) drawPath(p, Color.White.copy(.55f), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round,
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 46f), -phase * 60f)))
                 }
                 if (s.merging && links.any { it.usable }) drawLine(Brush.verticalGradient(listOf(c.accent, c.accent.copy(.0f)), mid.y, size.height), mid, Offset(mid.x, size.height), trunk.dp.toPx(), StrokeCap.Butt)
             }
-            Box(Modifier.padding(top = 26.dp).size(124.dp).clip(CircleShape).background(c.card).padding(6.dp).clip(CircleShape).background(btn)
+            Box(Modifier.padding(top = 26.dp).size(124.dp).clip(CircleShape).background(c.card).padding(6.dp).clip(CircleShape).background(btn).background(Brush.linearGradient(listOf(Color.White.copy(if (s.merging) .22f else 0f), Color.Transparent, Color.Black.copy(if (s.merging) .12f else 0f))))
                 .border(2.dp, if (s.merging) Color.Transparent else c.accent, CircleShape).testTag("power").clickable(role = Role.Button, onClick = toggle), Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     val on = if (s.merging) c.onAccent else c.accent
@@ -211,21 +226,43 @@ private fun River(s: State, toggle: () -> Unit, open: (String) -> Unit) {
             }
         }
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-                val num = @Composable { Text(Fmt.mbps(total), style = T.number, color = c.ink) }
-                val unit = @Composable { Text("Mbps", style = T.title, color = c.mute, modifier = Modifier.padding(bottom = 10.dp)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                val num = @Composable { Text(Fmt.mbps(total), style = T.number, color = c.ink, modifier = Modifier.alignByBaseline()) }
+                val unit = @Composable { Text("Mbps", style = T.title, color = c.mute, modifier = Modifier.alignByBaseline()) }
                 if (rtl) { unit(); num() } else { num(); unit() }
             }
-            Text(stringResource(R.string.up_speed, Fmt.rate(links.sumOf { it.txRate })), style = T.small, color = c.mute)
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.spacedBy(10.dp)) {
+                Flow("↓", stringResource(R.string.down), rx); Flow("↑", stringResource(R.string.upl), tx)
+            }
         }
         if (s.history.size > 3) Chart(s.history)
     }
 }
 
 @Composable
+private fun RowScope.Flow(arrow: String, label: String, v: Double) = Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(C.card.copy(alpha = .7f)).padding(horizontal = 9.dp, vertical = 8.dp),
+    Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+    Text(arrow, style = T.head, color = C.accent)
+    Column { Text(label, style = T.label, color = C.mute); Text(Fmt.rate(v), style = T.head, color = C.ink) }
+}
+
+/** آخر 90 ثانية. اللمس أو السحب يعرض السرعة في تلك اللحظة. */
+@Composable
 private fun Chart(h: List<Float>) {
     val c = C.accent
-    Canvas(Modifier.fillMaxWidth().padding(top = 10.dp).height(56.dp)) {
+    val ink = C.ink
+    var at by remember { mutableStateOf<Float?>(null) }
+    val pick = at?.let { (h.lastIndex - ((1 - it) * 89).toInt()).coerceIn(0, h.lastIndex) }
+    Text(if (pick == null) "" else Fmt.iso("−${h.lastIndex - pick}s") + "  " + Fmt.rate(h[pick].toDouble()), style = T.label, color = C.ink, modifier = Modifier.padding(top = 6.dp))
+    Canvas(Modifier.fillMaxWidth().height(60.dp).pointerInput(Unit) {
+        awaitEachGesture {
+            val d = awaitFirstDown(requireUnconsumed = false)
+            at = d.position.x / size.width
+            // السحب الأفقي يتتبع القيمة، والعمودي يبقى لتمرير الشاشة
+            do { val e = awaitPointerEvent(); at = e.changes[0].position.x / size.width } while (e.changes.any { it.pressed } && !e.changes[0].isConsumed)
+            at = null
+        }
+    }) {
         val max = maxOf(h.max(), 125_000f)
         val step = size.width / 89
         val line = Path()
@@ -237,32 +274,40 @@ private fun Chart(h: List<Float>) {
         val fill = Path().apply { addPath(line); lineTo(size.width, size.height); lineTo(size.width - h.lastIndex * step, size.height); close() }
         drawPath(fill, Brush.verticalGradient(listOf(c.copy(.28f), c.copy(.02f))))
         drawPath(line, c, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+        if (pick != null) {
+            val x = size.width - (h.lastIndex - pick) * step
+            drawLine(ink.copy(.35f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+            drawCircle(c, 5.dp.toPx(), Offset(x, size.height - 2 - (size.height - 6) * h[pick] / max))
+        }
     }
 }
 
 @Composable
 private fun status(l: LinkUi): Pair<String, Color> = when {
-    l.excluded -> stringResource(R.string.s_excluded) to C.mute
-    l.capped -> stringResource(R.string.s_capped) to C.warn
-    l.state == LinkState.LOGIN -> stringResource(R.string.s_login) to C.warn
-    l.state == LinkState.DOWN -> stringResource(R.string.s_down) to C.bad
-    l.state == LinkState.CHECKING -> stringResource(R.string.s_checking) to C.mute
-    l.weak -> stringResource(R.string.s_weak) to C.warn
-    l.backup -> stringResource(R.string.s_backup) to C.good
-    else -> stringResource(R.string.s_up) to C.good
+    l.excluded || l.state == LinkState.CHECKING -> stringResource(stateName(l)) to C.mute
+    l.capped || l.state == LinkState.LOGIN -> stringResource(stateName(l)) to C.warn
+    l.state == LinkState.DOWN -> stringResource(stateName(l)) to C.bad
+    else -> {
+        val g = grade(l)
+        val t = listOfNotNull(if (l.backup) stringResource(R.string.s_backup) else null, g?.let { stringResource(gradeName(it)) }).joinToString(" · ")
+        t.ifEmpty { stringResource(stateName(l)) } to if (l.weak || g == Grade.POOR || g == Grade.FAIR) C.warn else C.good
+    }
 }
 
 @Composable
-private fun LinkCard(l: LinkUi, onClick: () -> Unit) = Panel(onClick = onClick) {
+private fun LinkCard(l: LinkUi, best: Boolean, onClick: () -> Unit) = Panel(onClick = onClick) {
     val (t, col) = status(l)
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Badge(linkIcon(l.key), C.of(l.key))
         Column(Modifier.weight(1f)) {
-            Text(if (l.name.isBlank()) stringResource(kindName(l.key)) else Fmt.iso(l.name), style = T.head, color = C.ink)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (l.name.isBlank()) stringResource(kindName(l.key)) else Fmt.iso(l.name), style = T.head, color = C.ink, modifier = Modifier.weight(1f, false))
+                if (best) Tag(stringResource(R.string.best))
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Dot(col); Text(t, style = T.small, color = C.mute) }
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(Fmt.rate(l.rxRate), style = T.head, color = C.ink)
+            Text(Fmt.rate(l.rxRate + l.txRate), style = T.head, color = C.ink)
             Text(l.ping?.let { "${stringResource(R.string.ping)} ${Fmt.ms(it)}" } ?: "—", style = T.small, color = C.mute)
         }
     }
@@ -285,6 +330,12 @@ fun LinkDetails(l: LinkUi, s: State, a: Actions) {
         Row { Metric(stringResource(R.string.ping), if (has) Fmt.ms(l.ping!!) else "—"); Metric(stringResource(R.string.jitter), if (has) Fmt.ms(l.jitter) else "—"); Metric(stringResource(R.string.loss), if (l.state == LinkState.CHECKING) "—" else Fmt.iso("%.0f%%".format(java.util.Locale.US, l.loss))) }
         Spacer(Modifier.height(12.dp))
         val u = s.usage[LocalDate.now().toString()]?.get(if (l.key.startsWith("cellular")) "cellular" else l.key)
+        score(l)?.let { q ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.quality), style = T.label, color = C.mute); Meter(q / 100f, if (q >= 65) C.good else C.warn, Modifier.weight(1f)); Text(stringResource(gradeName(grade(l)!!)), style = T.label, color = C.ink)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
         Row { Metric(stringResource(R.string.public_ip), if (l.ip.isEmpty()) "—" else Fmt.iso(l.ip)); Metric(stringResource(R.string.today), Fmt.bytes(u?.total ?: 0)) }
     }
     Panel(pad = false) {
@@ -312,6 +363,14 @@ private fun TestBlock(s: State, key: String, title: Int, a: Actions) = Panel {
     Text(stringResource(R.string.test_note), style = T.small, color = C.mute)
     s.tests[key]?.fold({ v ->
         Row(Modifier.padding(top = 12.dp)) { Metric("↓", Fmt.bits(v.down)); Metric("↑", Fmt.bits(v.up)) }
+        if (v.idle > 0 && v.load > 0) {
+            val more = v.load - v.idle
+            Column(Modifier.padding(vertical = 10.dp)) {
+                Text(stringResource(R.string.load_ping), style = T.label, color = C.mute)
+                Text(stringResource(R.string.load_vs, Fmt.ms(v.idle), Fmt.ms(v.load)), style = T.head, color = C.ink)
+                Text(stringResource(if (more < 60) R.string.load_good else if (more < 200) R.string.load_mid else R.string.load_bad), style = T.small, color = if (more < 60) C.good else C.warn)
+            }
+        }
         Text(stringResource(R.string.test_used, Fmt.bytes(v.used)), style = T.small, color = C.mute)
     }, { Text(stringResource(R.string.test_fail), style = T.small, color = C.bad, modifier = Modifier.padding(top = 8.dp)) })
     Spacer(Modifier.height(12.dp))

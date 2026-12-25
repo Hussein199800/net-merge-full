@@ -28,21 +28,20 @@ class Store(ctx: Context) {
         val o = JSONObject(usageFile.readText())
         o.keys().asSequence().associateWithTo(mutableMapOf()) { d ->
             val x = o.getJSONObject(d)
-            x.keys().asSequence().associateWithTo(mutableMapOf()) { k -> x.getJSONArray(k).let { Usage(it.getLong(0), it.getLong(1)) } }
+            x.keys().asSequence().associateWithTo(mutableMapOf()) { k -> x.getJSONArray(k).let { Usage(it.getLong(0), it.getLong(1), it.optLong(2), it.optInt(3), it.optLong(4), it.optLong(5)) } }
         }
     }.getOrDefault(mutableMapOf())
 
-    fun addUsage(day: String, key: String, rx: Long, tx: Long) {
+    fun add(day: String, key: String, u: Usage) {
         val m = usage.getOrPut(day) { mutableMapOf() }
-        val u = m[key] ?: Usage(0, 0)
-        m[key] = Usage(u.rx + rx, u.tx + tx)
+        m[key] = (m[key] ?: Usage()) + u
     }
 
     fun saveUsage() {
         val oldest = LocalDate.now().minusDays(62).toString()
         usage.keys.removeAll { it < oldest }
         val o = JSONObject()
-        usage.forEach { (d, m) -> o.put(d, JSONObject().also { x -> m.forEach { (k, u) -> x.put(k, JSONArray(listOf(u.rx, u.tx))) } }) }
+        usage.forEach { (d, m) -> o.put(d, JSONObject().also { x -> m.forEach { (k, u) -> x.put(k, JSONArray(listOf(u.rx, u.tx, u.up, u.drops, u.pingSum, u.pingT))) } }) }
         replace(usageFile, o.toString())
     }
 

@@ -24,8 +24,54 @@ data class LinkUi(
 }
 
 data class Event(val at: Long, val kind: String, val key: String, val name: String)
-data class SpeedResult(val down: Double, val up: Double, val used: Long)
-data class Usage(val rx: Long, val tx: Long) { val total get() = rx + tx }
+data class SpeedResult(val down: Double, val up: Double, val used: Long, val idle: Double = 0.0, val load: Double = 0.0)
+
+/** ما سُجل لخط في يوم. [up] ثواني الاتصال أثناء الدمج، و[pingSum]/[pingT] متوسط الاستجابة الموزون بالزمن. */
+data class Usage(val rx: Long = 0, val tx: Long = 0, val up: Long = 0, val drops: Int = 0, val pingSum: Long = 0, val pingT: Long = 0) {
+    val total get() = rx + tx
+    val ping get() = if (pingT > 0) pingSum.toDouble() / pingT else null
+    operator fun plus(o: Usage) = Usage(rx + o.rx, tx + o.tx, up + o.up, drops + o.drops, pingSum + o.pingSum, pingT + o.pingT)
+}
+
+/** مجموع كل خط خلال أيام، الأكثر استخداماً أولاً. */
+fun totals(days: Collection<Map<String, Usage>>): List<Pair<String, Usage>> =
+    days.flatMap { it.entries }.groupBy({ it.key }, { it.value }).mapValues { (_, v) -> v.reduce(Usage::plus) }.toList().sortedByDescending { it.second.total }
+
+enum class Grade { EXCELLENT, GOOD, FAIR, POOR }
+
+/** درجة 0..100 من الاستجابة والتذبذب والفقد المقيسة، أو null قبل أول قياس. */
+fun score(l: LinkUi): Int? = l.ping?.let { p ->
+    (100 - ((p - 20) * .15).coerceIn(0.0, 40.0) - (l.jitter * .8).coerceIn(0.0, 25.0) - (l.loss * 3).coerceIn(0.0, 60.0)).toInt().coerceAtLeast(0)
+}
+fun grade(l: LinkUi): Grade? = score(l)?.let { if (it >= 85) Grade.EXCELLENT else if (it >= 65) Grade.GOOD else if (it >= 40) Grade.FAIR else Grade.POOR }
+
+/** أفضل خط جودةً، إذا وُجد ما يُقارن به. */
+fun bestLink(ls: List<LinkUi>): LinkUi? = ls.filter { it.usable && it.ping != null }.takeIf { it.size > 1 }?.minWithOrNull(compareBy({ -(score(it) ?: 0) }, { it.ping }))
+
+// ---- DNS ----
+data class Dns(val servers: List<String>, val doh: String) {
+    fun json(encrypted: Boolean): JSONObject = JSONObject().put("servers", JSONArray(servers)).put("doh", if (encrypted || servers.isEmpty()) doh else "")
+}
+val DNS_PRESETS = linkedMapOf(
+    "cloudflare" to Dns(listOf("1.1.1.1", "1.0.0.1"), "https://cloudflare-dns.com/dns-query"),
+    "google" to Dns(listOf("8.8.8.8", "8.8.4.4"), "https://dns.google/dns-query"),
+    "quad9" to Dns(listOf("9.9.9.9", "149.112.112.112"), "https://dns.quad9.net/dns-query"),
+    "adguard" to Dns(listOf("94.140.14.14", "94.140.15.15"), "https://dns.adguard-dns.com/dns-query"),
+    "family" to Dns(listOf("1.1.1.3", "1.0.0.3"), "https://family.cloudflare-dns.com/dns-query"),
+)
+
+/** خادم يكتبه المستخدم: عنوان IPv4 أو أكثر، أو رابط DoH. null إذا لم يكن صالحاً. */
+fun dnsFrom(s: String): Dns? {
+    val t = s.trim()
+    if (t.startsWith("https://", true)) {
+        val u = runCatching { java.net.URI(t) }.getOrNull() ?: return null
+        return if (u.host.isNullOrEmpty() || u.userInfo != null) null else Dns(emptyList(), t)
+    }
+    val ips = t.split(',', ' ', '\n').filter { it.isNotBlank() }
+    val ok = ips.isNotEmpty() && ips.size <= 4 && ips.all { x -> x.split('.').let { p -> p.size == 4 && p.all { n -> n.length in 1..3 && n.all(Char::isDigit) && n.toInt() <= 255 } } && x != "0.0.0.0" }
+    return if (ok) Dns(ips, "") else null
+}
+fun Prefs.dnsServer(): Dns? = if (dns.isEmpty()) null else DNS_PRESETS[dns] ?: dnsFrom(dns)
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
@@ -43,11 +89,16 @@ data class Prefs(
     val lang: String = "",
     val startOnBoot: Boolean = false,
     val notifyChanges: Boolean = true,
+    val dns: String = "", // فارغ = DNS كل خط، أو اسم من DNS_PRESETS، أو خادم مكتوب
+    val dnsEncrypted: Boolean = true,
+    val lowPower: Boolean = false,
+    val black: Boolean = false, // خلفية سوداء تماماً في السمة الداكنة
 )
 
 fun Prefs.toJson(): JSONObject = JSONObject()
     .put("mode", mode.id).put("rules", JSONObject(rules)).put("exit", exit).put("strict", strict).put("sites", JSONObject(sites)).put("excluded", JSONArray(excluded)).put("backup", JSONArray(backup))
     .put("cap", cellCapGb).put("theme", theme.name).put("accent", accent).put("lang", lang).put("boot", startOnBoot).put("notify", notifyChanges)
+    .put("dns", dns).put("dnsEnc", dnsEncrypted).put("low", lowPower).put("black", black)
 
 fun prefsFrom(o: JSONObject): Prefs {
     fun set(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map(a::getString).toSet() } ?: emptySet()
@@ -57,6 +108,7 @@ fun prefsFrom(o: JSONObject): Prefs {
         map("rules"), o.optString("exit"), o.optBoolean("strict"), map("sites"), set("excluded"), set("backup"),
         o.optInt("cap"), ThemeMode.entries.find { it.name == o.optString("theme") } ?: ThemeMode.SYSTEM,
         o.optInt("accent"), o.optString("lang"), o.optBoolean("boot"), o.optBoolean("notify", true),
+        o.optString("dns"), o.optBoolean("dnsEnc", true), o.optBoolean("low"), o.optBoolean("black"),
     )
 }
 

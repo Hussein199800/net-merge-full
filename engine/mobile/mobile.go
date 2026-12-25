@@ -4,6 +4,7 @@ package mobile
 import (
 	"context"
 	"encoding/json"
+	"runtime/debug"
 	"sync"
 
 	"rawafid/engine"
@@ -21,7 +22,10 @@ type Engine struct {
 	cancel context.CancelFunc
 }
 
-func NewEngine(h Host) *Engine { return &Engine{e: engine.New(h)} }
+func NewEngine(h Host) *Engine {
+	debug.SetMemoryLimit(160 << 20) // يشدد جمع الذاكرة قبل أن يضيّق النظام على الخدمة
+	return &Engine{e: engine.New(h)}
+}
 
 func VirtualDNS() string { return engine.VirtualDNS }
 
@@ -44,6 +48,15 @@ func (m *Engine) SetConfig(js string) error {
 		m.e.SetConfig(c)
 	}
 	return err
+}
+
+// TestDNS زمن جواب الخادم بالمللي ثانية.
+func (m *Engine) TestDNS(js string) (float64, error) {
+	var d engine.DNSConfig
+	if err := json.Unmarshal([]byte(js), &d); err != nil {
+		return 0, err
+	}
+	return m.e.TestDNS(d)
 }
 
 func (m *Engine) Snapshot() string { b, _ := json.Marshal(m.e.Snapshot()); return string(b) }

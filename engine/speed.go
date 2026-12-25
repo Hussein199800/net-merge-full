@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -57,6 +58,8 @@ type SpeedResult struct {
 	Down float64 `json:"down"` // بت/ث
 	Up   float64 `json:"up"`
 	Used int64   `json:"used"` // بايت
+	Idle float64 `json:"idle"` // استجابة الخطوط قبل الضغط (ms)، و0 إذا تعذر القياس
+	Load float64 `json:"load"` // استجابتها أثناء التنزيل الكامل
 }
 
 // SpeedTest قياس حقيقي على الخطوط المطلوبة معاً (خط واحد، أو كلها للسرعة الإجمالية).
@@ -73,6 +76,10 @@ func (e *Engine) SpeedTest(ctx context.Context, ids []int64) (SpeedResult, error
 		return SpeedResult{}, errNoLink
 	}
 	var r SpeedResult
+	r.Idle = e.pingUnder(ctx, ls, 1200*time.Millisecond)
+	lctx, stop := context.WithTimeout(ctx, 6500*time.Millisecond)
+	load := make(chan float64, 1)
+	go func() { time.Sleep(1500 * time.Millisecond); load <- e.pingUnder(lctx, ls, 5*time.Second) }()
 	d, n, err := e.phase(ctx, ls, 7*time.Second, func(ctx context.Context, c *http.Client, cnt *atomic.Int64) error {
 		req, _ := http.NewRequestWithContext(ctx, "GET", speedHost+"/__down?bytes=50000000", nil)
 		resp, err := c.Do(req)
@@ -87,6 +94,8 @@ func (e *Engine) SpeedTest(ctx context.Context, ids []int64) (SpeedResult, error
 		return err
 	})
 	r.Down, r.Used = d, n
+	stop()
+	r.Load = <-load
 	if err != nil {
 		return r, err
 	}
@@ -104,6 +113,38 @@ func (e *Engine) SpeedTest(ctx context.Context, ids []int64) (SpeedResult, error
 	r.Up = u
 	r.Used += n
 	return r, nil
+}
+
+// pingUnder وسيط زمن الاستجابة خلال مدة؛ أثناء التنزيل يكشف الازدحام الذي يفسد المكالمات والألعاب.
+func (e *Engine) pingUnder(ctx context.Context, ls []*Link, d time.Duration) float64 {
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	var mu sync.Mutex
+	var all []float64
+	var wg sync.WaitGroup
+	for _, l := range ls {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for ctx.Err() == nil {
+				if ms, ok := e.probeOnce(l, e.probeTargets[0], 2*time.Second); ok {
+					mu.Lock()
+					all = append(all, ms)
+					mu.Unlock()
+				}
+				select {
+				case <-ctx.Done():
+				case <-time.After(250 * time.Millisecond):
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if len(all) == 0 {
+		return 0
+	}
+	slices.Sort(all)
+	return all[len(all)/2]
 }
 
 // phase يشغّل 4 اتصالات لكل خط ويقيس بعد أول ثانية ونصف (تجاهل بداية TCP البطيئة).

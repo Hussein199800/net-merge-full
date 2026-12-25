@@ -10,6 +10,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,7 +74,7 @@ class MainActivity : ComponentActivity(), Actions {
         setContent {
             val s by core.state.collectAsStateWithLifecycle()
             LaunchedEffect(s.prefs.lang) { if (s.prefs.lang != shownLang) recreate() }
-            RawafidTheme(s.prefs.theme, s.prefs.accent) {
+            RawafidTheme(s.prefs.theme, s.prefs.accent, s.prefs.black) {
                 val light = C.bg.red > .5f
                 LaunchedEffect(light) { WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = light; isAppearanceLightNavigationBars = light } }
                 var apps by remember { mutableStateOf<List<AppItem>?>(null) }
@@ -97,6 +99,7 @@ class MainActivity : ComponentActivity(), Actions {
     private fun askVpn() { VpnService.prepare(this)?.let(vpn::launch) ?: core.start(this) }
     override fun edit(f: (Prefs) -> Prefs) = core.edit(f)
     override fun speedTest(key: String) = core.speedTest(key)
+    override fun testDns() = core.testDns()
     override fun connectSecond(ssid: String, pass: String?, wpa3: Boolean) = core.connectSecond(ssid, pass, wpa3)
     override fun disconnectSecond() = core.disconnectSecond()
 }
@@ -107,7 +110,7 @@ fun Root(s: State, apps: List<AppItem>?, monthCell: Long, a: Actions, start: Int
     androidx.activity.compose.BackHandler(tab != 0) { tab = 0 }
     Column(Modifier.fillMaxSize().background(C.bg)) {
         Box(Modifier.weight(1f).statusBarsPadding().align(Alignment.CenterHorizontally).widthIn(max = 640.dp)) {
-            when (tab) { 0 -> HomeScreen(s, a); 1 -> AppsScreen(s, apps, a); 2 -> LogScreen(s); else -> SettingsScreen(s, monthCell, a) }
+            Crossfade(tab, animationSpec = tween(180), label = "tab") { t -> when (t) { 0 -> HomeScreen(s, a); 1 -> AppsScreen(s, apps, a); 2 -> LogScreen(s); else -> SettingsScreen(s, monthCell, a) } }
         }
         NavigationBar(containerColor = C.card, tonalElevation = 0.dp) {
             listOf(Icons.Rounded.Home to R.string.tab_home, Icons.Rounded.Apps to R.string.tab_apps, Icons.Rounded.BarChart to R.string.tab_log, Icons.Rounded.Settings to R.string.tab_settings).forEachIndexed { i, (icon, t) ->

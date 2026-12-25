@@ -4,11 +4,11 @@ package engine
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"maps"
 	"net"
-	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +20,7 @@ var (
 	errBind    = errors.New("cannot bind socket to link")
 	errNoLink  = errors.New("no usable link")
 	errBlocked = errors.New("blocked by app rule")
+	errWait    = errors.New("chosen link is still up")
 )
 
 // Host ما تقدمه المنصة للمحرك.
@@ -28,7 +29,7 @@ type Host interface {
 	Bind(link int64, fd int) bool
 	// Owner معرّف التطبيق صاحب الاتصال، أو -1.
 	Owner(proto int, srcIP string, srcPort int, dstIP string, dstPort int) int
-	// Event تغير مهم: up | down | weak | recovered.
+	// Event تغير مهم: up | down | weak | recovered، أو tunnel إذا زال النفق فجأة.
 	Event(kind, linkKey, linkName string)
 }
 
@@ -40,6 +41,9 @@ type Config struct {
 	Exit   string            `json:"exit"`
 	Strict bool              `json:"strict"` // لا تستخدم عنواناً آخر إذا انقطع الخط المحدد في Exit أو Sites
 	Sites  map[string]string `json:"sites"`  // نطاق (وما تحته) → مفتاح خط
+	// LowPower يباعد فحص الخطوط الخاملة. الانقطاع أثناء الاستخدام يُكتشف بالسرعة نفسها.
+	LowPower bool      `json:"lowPower"`
+	DNS      DNSConfig `json:"dns"`
 }
 
 type dialFunc func(ctx context.Context, l *Link, network, addr string) (net.Conn, error)
@@ -60,7 +64,10 @@ type Engine struct {
 	tunMu sync.Mutex
 	tun   *tunnel
 
-	names nameCache
+	names   nameCache
+	tickNow chan struct{}
+	doh     dohPool
+	dohTLS  *tls.Config // للاختبارات
 
 	appMu sync.Mutex
 	apps  map[int]*atomic.Int64
@@ -72,7 +79,7 @@ type Engine struct {
 func New(h Host) *Engine {
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{host: h, links: map[int64]*Link{}, cfg: Config{Mode: "balanced"}, ctx: ctx, cancel: cancel,
-		apps: map[int]*atomic.Int64{}, probeTargets: []string{"1.1.1.1:443", "8.8.8.8:443", "9.9.9.9:443"}, ipURL: "https://1.1.1.1/cdn-cgi/trace"}
+		tickNow: make(chan struct{}, 1), apps: map[int]*atomic.Int64{}, probeTargets: []string{"1.1.1.1:443", "8.8.8.8:443", "9.9.9.9:443"}, ipURL: "https://1.1.1.1/cdn-cgi/trace"}
 	e.dial = func(ctx context.Context, l *Link, network, addr string) (net.Conn, error) {
 		d := net.Dialer{Control: controlFor(h, l.Info().ID), KeepAlive: 2 * time.Minute}
 		return d.DialContext(ctx, network, addr)
@@ -91,9 +98,7 @@ func (e *Engine) Close() {
 func (e *Engine) SetActive(a bool) {
 	e.active.Store(a)
 	if a {
-		for _, l := range e.all() {
-			l.wake()
-		}
+		e.wakeAll()
 	}
 }
 
@@ -102,11 +107,8 @@ func (e *Engine) SetConfig(c Config) {
 	old := e.cfg
 	e.cfg = c
 	e.mu.Unlock()
-	// تغيير عنوان الخروج يسري فوراً: تعيد التطبيقات فتح اتصالاتها من الخط الجديد
-	if old.Exit != c.Exit || old.Strict != c.Strict || !maps.Equal(old.Sites, c.Sites) {
-		for _, l := range e.all() {
-			l.dropFlows()
-		}
+	if old.Exit != c.Exit || old.Strict != c.Strict || old.Mode != c.Mode || !maps.Equal(old.Sites, c.Sites) || !maps.Equal(old.Rules, c.Rules) {
+		e.reroute()
 	}
 }
 
@@ -133,6 +135,9 @@ func (e *Engine) SetLinks(in []LinkInfo) {
 			l.mu.Lock()
 			if i.Disabled && !l.info.Disabled {
 				off = append(off, l)
+			}
+			if l.info.Validated && !i.Validated {
+				l.wake() // النظام نفسه يشك في إنترنت هذه الشبكة
 			}
 			l.info = i
 			l.mu.Unlock()
@@ -161,6 +166,7 @@ func (e *Engine) SetLinks(in []LinkInfo) {
 			e.event("down", l)
 		}
 		l.dropFlows()
+		e.doh.forget(l)
 	}
 }
 
@@ -169,28 +175,48 @@ func (e *Engine) event(kind string, l *Link) {
 	go e.host.Event(kind, i.Key, i.Name)
 }
 
+func (e *Engine) running() bool { e.tunMu.Lock(); defer e.tunMu.Unlock(); return e.tun != nil }
+
+func (e *Engine) wakeAll() {
+	for _, l := range e.all() {
+		l.wake()
+	}
+	select {
+	case e.tickNow <- struct{}{}:
+	default:
+	}
+}
+
 func (e *Engine) tickLoop() {
 	last := time.Now()
 	for {
 		d := time.Second
 		if !e.active.Load() {
-			d = 3 * time.Second
+			if d = 3 * time.Second; !e.running() {
+				d = time.Minute
+			}
 		}
 		select {
 		case <-e.ctx.Done():
 			return
 		case <-time.After(d):
+		case <-e.tickNow:
+			if time.Since(last) < 500*time.Millisecond {
+				continue
+			}
 		}
 		now := time.Now()
 		for _, l := range e.all() {
-			l.tick(now.Sub(last).Seconds())
+			if l.tick(now.Sub(last).Seconds()) {
+				l.wake()
+			}
 		}
 		last = now
 	}
 }
 
 // connect يفتح اتصالاً من أفضل خط، ويجرب التالي إذا تأخر الأول 1.5 ثانية أو فشل.
-func (e *Engine) connect(ctx context.Context, uid int, network, addr string, udp bool, port int, dst netip.Addr) (net.Conn, *Link, error) {
+func (e *Engine) connect(ctx context.Context, rule route, network, addr string, port int) (net.Conn, *Link, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	type res struct {
@@ -202,9 +228,8 @@ func (e *Engine) connect(ctx context.Context, uid int, network, addr string, udp
 	tried := map[*Link]bool{}
 	pending := 0
 	var last error = errNoLink
-	rule := e.ruleFor(uid, dst)
 	launch := func() bool {
-		l, err := e.pick(rule, udp, port, tried)
+		l, err := e.pick(rule, false, port, tried)
 		if err != nil {
 			if len(tried) == 0 {
 				last = err
@@ -222,17 +247,22 @@ func (e *Engine) connect(ctx context.Context, uid int, network, addr string, udp
 	if !launch() {
 		return nil, nil, last
 	}
-	t := time.NewTimer(1500 * time.Millisecond)
+	t := time.NewTimer(700 * time.Millisecond)
 	defer t.Stop()
+	early := true
 	for pending > 0 {
 		select {
 		case <-t.C:
 			for l := range tried {
 				l.wake() // تأخر الاتصال قد يعني خطاً ميتاً: افحصه الآن
 			}
-			if launch() {
-				t.Reset(1500 * time.Millisecond)
+			if early {
+				early = false
+				t.Reset(800 * time.Millisecond)
+				continue
 			}
+			launch()
+			t.Reset(500 * time.Millisecond) // نعيد السؤال: قد يُعلن سقوط الخط المختار أثناء الانتظار
 		case r := <-ch:
 			pending--
 			if r.err == nil {

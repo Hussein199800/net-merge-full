@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,7 +18,9 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Cable
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.HorizontalDivider
@@ -98,3 +101,29 @@ fun RowScope.Metric(label: String, value: String) = Column(Modifier.weight(1f)) 
 
 @Composable
 fun Dot(c: Color) = Box(Modifier.size(9.dp).clip(CircleShape).background(c))
+
+@Composable
+fun Tag(text: String) = Text(text, style = T.label, color = C.accent, modifier = Modifier.clip(CircleShape).background(C.accent.copy(alpha = .13f)).padding(horizontal = 9.dp, vertical = 1.dp))
+
+@Composable
+fun Meter(part: Float, color: Color, modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(C.soft)) {
+    Box(Modifier.fillMaxWidth(part.coerceIn(.02f, 1f)).height(8.dp).clip(CircleShape).background(color))
+}
+
+/** سطر يفتح صفحة أو نافذة. */
+@Composable
+fun LinkRow(title: String, sub: String, warn: Boolean = false, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f)) { Text(title, style = T.body, color = C.ink); Text(sub, style = T.small, color = if (warn) C.warn else C.mute) }
+    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = C.mute)
+}
+
+@Composable
+fun Choice(title: String, sub: String, on: Boolean, end: String = "", pick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().selectable(on, role = Role.RadioButton, onClick = pick).padding(horizontal = 16.dp, vertical = 11.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f)) { Text(title, style = T.body, color = C.ink); Text(sub, style = T.small, color = C.mute) }
+    if (end.isNotEmpty()) Text(end, style = T.label, color = C.mute)
+    if (on) Icon(Icons.Rounded.Check, null, tint = C.accent)
+}

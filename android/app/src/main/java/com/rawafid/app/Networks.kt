@@ -17,7 +17,7 @@ import android.telephony.TelephonyManager
 import android.util.Log
 
 /** شبكة يوفرها النظام الآن. */
-data class Net(val network: Network, val key: String, val name: String, val metered: Boolean, val captive: Boolean, val dns: List<String>)
+data class Net(val network: Network, val key: String, val name: String, val metered: Boolean, val captive: Boolean, val validated: Boolean, val dns: List<String>)
 
 enum class SecondWifi { UNSUPPORTED, IDLE, CONNECTING, CONNECTED, FAILED }
 
@@ -43,11 +43,28 @@ class Networks(private val ctx: Context, private val onChange: (List<Net>) -> Un
         override fun onLinkPropertiesChanged(n: Network, p: LinkProperties) { entry(n).props = p; publish() }
         override fun onLost(n: Network) {
             seen.remove(n); publish()
-            if (second) onSecond(SecondWifi.FAILED)
+            if (second) retrySecond()
         }
-        override fun onAvailable(n: Network) { entry(n); if (second) onSecond(SecondWifi.CONNECTED) }
-        override fun onUnavailable() { if (second) { handler.post { release("second") }; onSecond(SecondWifi.FAILED) } }
+        override fun onAvailable(n: Network) { entry(n); if (second) { joined = true; retries = 0; onSecond(SecondWifi.CONNECTED) } }
+        override fun onUnavailable() { if (second) handler.post { retrySecond() } }
         private fun entry(n: Network) = seen.getOrPut(n) { Seen(n, counter++, second) }
+    }
+
+    /** اسم خادم Private DNS إذا فرضه المستخدم في إعدادات الهاتف؛ عندها يتجاوز النظام DNS التطبيق. */
+    @Volatile var privateDns: String? = null
+        private set
+
+    // إعادة الاتصال بشبكة Wi-Fi الثانية بعد انقطاعها: ثلاث محاولات متباعدة، ولا إلحاح إن رفضها المستخدم
+    private var wanted: Store.SavedWifi? = null
+    private var joined = false
+    private var retries = 0
+    private fun retrySecond() {
+        release("second")
+        onSecond(SecondWifi.FAILED)
+        val w = wanted ?: return
+        if (!joined || retries >= 3) return
+        retries++
+        handler.postDelayed({ if (wanted === w && "second" !in holds) ask(w) }, retries * retries * 5000L)
     }
 
     init {
@@ -56,6 +73,7 @@ class Networks(private val ctx: Context, private val onChange: (List<Net>) -> Un
     }
 
     private fun publish() {
+        privateDns = seen.values.firstNotNullOfOrNull { it.props?.privateDnsServerName }
         val list = seen.values.mapNotNull { s ->
             val c = s.caps ?: return@mapNotNull null
             val p = s.props ?: return@mapNotNull null
@@ -67,7 +85,7 @@ class Networks(private val ctx: Context, private val onChange: (List<Net>) -> Un
                 else -> return@mapNotNull null
             }
             s to Net(s.network, kind, name(kind, c, s.second), !c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) && !s.second,
-                c.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL), p.dnsServers.mapNotNull { it.hostAddress?.substringBefore('%') })
+                c.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL), c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED), p.dnsServers.mapNotNull { it.hostAddress?.substringBefore('%') })
         }.sortedWith(compareBy({ it.first.second }, { it.first.order }))
         // مفتاح ثابت لكل خط: أول Wi-Fi ثم الثاني، والمتكرر من غيره يُرقَّم
         val used = HashMap<String, Int>()
@@ -130,6 +148,11 @@ class Networks(private val ctx: Context, private val onChange: (List<Net>) -> Un
     fun connectSecond(w: Store.SavedWifi) = handler.post {
         if (!canSecondWifi) return@post
         dropSecond()
+        wanted = w; joined = false; retries = 0
+        ask(w)
+    }
+
+    private fun ask(w: Store.SavedWifi) {
         onSecond(SecondWifi.CONNECTING)
         runCatching {
             val s = WifiNetworkSpecifier.Builder().setSsid(w.ssid).apply {
@@ -141,7 +164,7 @@ class Networks(private val ctx: Context, private val onChange: (List<Net>) -> Un
         }.onFailure { Log.w("rawafid", "second wifi: $it"); onSecond(SecondWifi.FAILED) }
     }
 
-    fun disconnectSecond() = handler.post { dropSecond(); onSecond(SecondWifi.IDLE) }
+    fun disconnectSecond() = handler.post { wanted = null; dropSecond(); onSecond(SecondWifi.IDLE) }
 
     private fun dropSecond() {
         release("second")

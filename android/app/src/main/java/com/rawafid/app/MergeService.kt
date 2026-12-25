@@ -31,6 +31,7 @@ class MergeService : VpnService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var running = false
+    private var updates: kotlinx.coroutines.Job? = null
     private val ctx get() = localized(core.state.value.prefs.lang)
 
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
@@ -54,14 +55,19 @@ class MergeService : VpnService() {
         val fd = try { b.establish() } catch (e: Exception) { Log.e("rawafid", "establish", e); null } ?: return false
         try { c.engine.startTun(fd.detachFd().toLong(), MTU.toLong()) } catch (e: Exception) { Log.e("rawafid", "tun", e); return false }
         running = true
+        c.onTunnelLost = { scope.launch { rebuild() } }
         c.onNetworks = { setUnderlyingNetworks(c.underlying()) }
         c.onEvent = ::announce
         c.setMerging(true)
         val power = getSystemService(PowerManager::class.java)
-        scope.launch {
-            c.state.map { s -> s.links.count { it.usable } to s.prefs.lang }.distinctUntilChanged().collectLatest {
+        updates?.cancel()
+        updates = scope.launch {
+            var shown = ""
+            c.state.map { s -> s.links.map { it.key to it.usable } to s.prefs.lang }.distinctUntilChanged().collectLatest {
+                shown = ""
                 while (true) {
-                    if (power.isInteractive) nm().notify(ID, notification())
+                    val key = lines().toString()
+                    if (key != shown && (power.isInteractive || shown.isEmpty())) { shown = key; nm().notify(ID, notification()) }
                     delay(3000)
                 }
             }
@@ -70,9 +76,18 @@ class MergeService : VpnService() {
         return true
     }
 
+    /** زال النفق دون أن نوقفه: نبنيه من جديد بدل أن يبقى الهاتف يظنه يعمل. */
+    private fun rebuild() {
+        if (!running) return
+        running = false
+        Log.w("rawafid", "tunnel lost, rebuilding")
+        if (!establish()) shutdown()
+    }
+
     private fun shutdown() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
         core.onNetworks = null
+        core.onTunnelLost = null
         core.onEvent = null
         if (running) core.engine.stopTun()
         running = false
@@ -94,13 +109,22 @@ class MergeService : VpnService() {
         nm().createNotificationChannel(NotificationChannel("change", ctx.getString(R.string.ch_change), NotificationManager.IMPORTANCE_DEFAULT))
     }
 
-    private fun notification(): Notification {
+    /** عنوان الإشعار ثم سطوره. */
+    private fun lines(): List<String> {
         val l = core.state.value.links
-        val n = l.count { it.usable }
+        val on = l.filter { it.usable }
+        val rx = l.sumOf { it.rxRate }; val tx = l.sumOf { it.txRate }
+        val title = if (on.isEmpty()) ctx.getString(R.string.st_none) else "${Fmt.rate(rx + tx)} · " + ctx.resources.getQuantityString(R.plurals.lines_on, on.size, "${on.size}")
+        return listOf(title, "↓ ${Fmt.rate(rx)}   ↑ ${Fmt.rate(tx)}") + l.map { x ->
+            "${ctx.getString(kindName(x.key))}: " + if (x.usable) listOfNotNull(Fmt.rate(x.rxRate + x.txRate), grade(x)?.let { ctx.getString(gradeName(it)) }).joinToString(" · ") else ctx.getString(stateName(x))
+        }
+    }
+
+    private fun notification(): Notification {
+        val t = lines()
         val stop = PendingIntent.getService(this, 1, Intent(this, MergeService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, "run").setSmallIcon(R.drawable.ic_stat).setContentIntent(open()).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
-            .setContentTitle(if (n == 0) ctx.getString(R.string.st_none) else ctx.resources.getQuantityString(R.plurals.lines_up, n, "$n"))
-            .setContentText("↓ ${Fmt.rate(l.sumOf { it.rxRate })}   ↑ ${Fmt.rate(l.sumOf { it.txRate })}")
+            .setContentTitle(t[0]).setContentText(t[1]).setStyle(Notification.BigTextStyle().bigText(t.drop(1).joinToString("\n")))
             .addAction(Notification.Action.Builder(null, ctx.getString(R.string.stop), stop).build()).build()
     }
 

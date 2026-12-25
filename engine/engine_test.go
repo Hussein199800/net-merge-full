@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"math/rand"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"runtime"
 	"sync"
@@ -24,6 +28,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/icmp"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 )
@@ -34,6 +39,7 @@ type fakeLink struct {
 	id     int64
 	rate   float64 // بايت/ث، 0 = بلا حد
 	delay  time.Duration
+	slow   atomic.Int64 // تأخير يتغير أثناء الاختبار
 	frozen atomic.Bool
 	noDial atomic.Bool // لا اتصالات جديدة، والقائمة تعمل
 	dials  atomic.Int64
@@ -178,7 +184,7 @@ func newLab(t testing.TB, infos []LinkInfo, fl ...*fakeLink) *lab {
 			addr = (*r)(f.id, network, addr)
 		}
 		select {
-		case <-time.After(f.delay):
+		case <-time.After(f.delay + time.Duration(f.slow.Load())):
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -199,7 +205,7 @@ func newLab(t testing.TB, infos []LinkInfo, fl ...*fakeLink) *lab {
 	m := &memTun{out: make(chan []byte, 4096), ch: ch, closed: make(chan struct{})}
 	l.phone = stack.New(stack.Options{
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol},
-		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol}})
+		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol, icmp.NewProtocol4}})
 	l.phone.CreateNIC(1, ch)
 	l.phone.AddProtocolAddress(1, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber,
 		AddressWithPrefix: netip.MustParsePrefix("10.111.222.1/24")}, stack.AddressProperties{})
@@ -538,7 +544,7 @@ func TestExitAndSites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.e.names.learn(questionName(p), p)
+	l.e.names.learn("api.blocked.example", p)
 	l.e.SetConfig(Config{Mode: "speed", Exit: "cellular", Sites: map[string]string{"blocked.example": "wifi"}})
 	if w, c := used(nil); !w || c {
 		t.Fatal("site rule not respected", w, c)
@@ -551,6 +557,309 @@ func TestExitAndSites(t *testing.T) {
 	l.e.SetConfig(Config{Exit: "cellular", Strict: true})
 	if _, err := l.fetch(site); err == nil {
 		t.Fatal("strict exit leaked through another line")
+	}
+}
+
+// الاتصال البطيء لا يخرج من عنوان آخر ما دام الخط المختار يعمل.
+func TestPinnedNeverLeaksOnSlowSite(t *testing.T) {
+	a, b, in := two()
+	l := newLab(t, in, a, b)
+	l.site(fileServer(t, []byte("ok")))
+	l.e.SetConfig(Config{Exit: "wifi"})
+	time.Sleep(200 * time.Millisecond)
+	a.slow.Store(int64(1900 * time.Millisecond)) // أبطأ من مهلة التسابق، والفحص ينجح ضمن مهلته
+	n := b.dials.Load()
+	c := l.e.links[2].rx.Load()
+	if _, err := l.fetch(site); err != nil {
+		t.Fatal(err)
+	}
+	if l.e.links[2].rx.Load() != c {
+		t.Fatalf("slow connection leaked to the other address (dials %d)", b.dials.Load()-n)
+	}
+}
+
+func hello(t testing.TB, name string) []byte {
+	a, b := net.Pipe()
+	defer a.Close()
+	go tls.Client(b, &tls.Config{ServerName: name, InsecureSkipVerify: true}).Handshake()
+	buf := make([]byte, 16<<10)
+	n, err := a.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buf[:n]
+}
+
+func TestClientName(t *testing.T) {
+	h := hello(t, "Video.Example.com")
+	if n, more := clientName(h); n != "video.example.com" || more {
+		t.Fatal(n, more)
+	}
+	for i := 0; i < len(h); i++ { // أي قطع يعني «انتظر» ولا ينهار
+		if n, more := clientName(h[:i]); n != "" || !more {
+			t.Fatal(i, n, more)
+		}
+	}
+	for i := range h { // بايتات تالفة لا تسبب انهياراً
+		x := bytes.Clone(h)
+		x[i] ^= 0xff
+		clientName(x)
+	}
+	if n, more := clientName([]byte("GET / HTTP/1.1\r\nA: b\r\nHost: x.com:8080\r\n\r\n")); n != "x.com" || more {
+		t.Fatal(n, more)
+	}
+	if n, more := clientName([]byte("SSH-2.0-x\r\n")); n != "" || more {
+		t.Fatal(n, more)
+	}
+}
+
+// DNS مشفر: المحرك لا يعرف الاسم إلا من الاتصال نفسه. وQUIC المجهول يُرفض فوراً ليعود المتصفح إلى TCP.
+func TestSiteRuleWithEncryptedDNS(t *testing.T) {
+	a, b, in := two()
+	l := newLab(t, in, a, b)
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer c.Close(); x := make([]byte, 16<<10); n, _ := c.Read(x); c.Write(x[:n]) }()
+		}
+	}()
+	l.site(ln.Addr().String())
+	l.e.SetConfig(Config{Mode: "speed", Exit: "wifi", Sites: map[string]string{"example.com": "cellular"}})
+	send := func(name string) (w, c int64) {
+		x, y := l.e.links[1].rx.Load(), l.e.links[2].rx.Load()
+		k, err := l.dial(site)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer k.Close()
+		h := hello(t, name)
+		k.Write(h[:7]) // مجزأة كما قد تصل
+		time.Sleep(20 * time.Millisecond)
+		k.Write(h[7:])
+		got := make([]byte, len(h))
+		if _, err := io.ReadFull(k, got); err != nil || !bytes.Equal(got, h) {
+			t.Fatal("bytes changed", err)
+		}
+		return l.e.links[1].rx.Load() - x, l.e.links[2].rx.Load() - y
+	}
+	if w, c := send("www.example.com"); w != 0 || c == 0 {
+		t.Fatal("site rule by SNI", w, c)
+	}
+	if w, c := send("other.org"); w == 0 || c != 0 {
+		t.Fatal("other site on the same address", w, c)
+	}
+	// QUIC لعنوان مجهول الاسم: رد ICMP صحيح فوراً (جُرّب مع نواة Linux في scripts/netlab.sh)
+	r := full(site)
+	u, err := gonet.DialUDP(l.phone, nil, &r, ipv4.ProtocolNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	n := l.phone.Stats().ICMP.V4.PacketsReceived.DstUnreachable.Value()
+	u.Write([]byte("quic"))
+	l.wait("ICMP port unreachable", time.Second, func() bool { return l.phone.Stats().ICMP.V4.PacketsReceived.DstUnreachable.Value() > n })
+}
+
+// تغيير القاعدة ينقل الاتصالات المخالفة وحدها.
+func TestRerouteOnlyMisplaced(t *testing.T) {
+	a, b, in := two()
+	l := newLab(t, in, a, b)
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer ln.Close()
+	go func() {
+		for {
+			if c, err := ln.Accept(); err != nil {
+				return
+			} else {
+				go io.Copy(c, c)
+			}
+		}
+	}()
+	l.site(ln.Addr().String())
+	l.e.SetConfig(Config{Rules: map[int]string{1: "wifi", 2: "wifi"}})
+	open := func(uid int64) net.Conn {
+		l.uid.Store(uid)
+		c, err := l.dial(site)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	alive := func(c net.Conn) bool {
+		c.Write([]byte("x"))
+		c.SetReadDeadline(time.Now().Add(time.Second))
+		_, err := c.Read(make([]byte, 1))
+		return err == nil
+	}
+	x, y := open(1), open(2)
+	if !alive(x) || !alive(y) {
+		t.Fatal("setup")
+	}
+	l.e.SetConfig(Config{Rules: map[int]string{1: "cellular", 2: "wifi"}})
+	if alive(x) {
+		t.Fatal("connection of the changed app stayed on the old line")
+	}
+	if !alive(y) {
+		t.Fatal("an unrelated connection was cut")
+	}
+}
+
+// خط متقطع لا يعود من أول فحص ناجح، والإرسال بلا رد يُكتشف دون انتظار موعد الفحص.
+func TestStallDetectedInBackground(t *testing.T) {
+	a, b, in := two()
+	l := newLab(t, in, a, b)
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer ln.Close()
+	go func() {
+		for {
+			if c, err := ln.Accept(); err != nil {
+				return
+			} else {
+				go io.Copy(c, c)
+			}
+		}
+	}()
+	l.site(ln.Addr().String())
+	l.e.SetConfig(Config{Rules: map[int]string{0: "wifi"}, LowPower: true})
+	c, err := l.dial(site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Write([]byte("x"))
+	c.Read(make([]byte, 1))
+	l.e.SetActive(false)
+	time.Sleep(4500 * time.Millisecond) // حتى يدخل الفاحص دورته الطويلة
+	k := l.e.links[1]
+	a.noDial.Store(true)
+	t0 := time.Now()
+	go func() {
+		for i := 0; i < 60; i++ {
+			k.tx.Add(100) // التطبيق يرسل والخط لا يرد
+			time.Sleep(200 * time.Millisecond)
+		}
+	}()
+	l.wait("down in background", 14*time.Second, func() bool { return k.st() == stDown })
+	t.Logf("detected in %.1fs with a 5 minute probe interval", time.Since(t0).Seconds())
+}
+
+// خادم DNS المختار: مشفر، من كلا الخطين، ولا رجوع صامتاً إلى DNS الخط إذا فشل.
+func TestChosenEncryptedDNS(t *testing.T) {
+	a, b, in := two()
+	l := newLab(t, in, a, b)
+	var hits atomic.Int64
+	var broken atomic.Bool
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		q, _ := io.ReadAll(r.Body)
+		if broken.Load() || r.Header.Get("Content-Type") != "application/dns-message" || q[0]|q[1] != 0 {
+			w.WriteHeader(500)
+			return
+		}
+		var m dnsmessage.Message
+		m.Unpack(q)
+		m.Response = true
+		m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: m.Questions[0].Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: [4]byte{1, 2, 3, 4}}}}
+		x, _ := m.Pack()
+		w.Header().Set("Content-Type", "application/dns-message")
+		w.Write(x)
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	l.e.dohTLS = &tls.Config{RootCAs: pool}
+	l.site(srv.Listener.Addr().String())
+	d := DNSConfig{Servers: []string{"1.1.1.1"}, DoH: "https://example.com/dns-query"}
+	l.e.SetConfig(Config{DNS: d})
+	r := full(VirtualDNS + ":53")
+	c, err := gonet.DialUDP(l.phone, nil, &r, ipv4.ProtocolNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ask := func(wait time.Duration) (dnsmessage.Message, error) {
+		q := dnsmessage.Message{Header: dnsmessage.Header{ID: uint16(rand.Int()), RecursionDesired: true}, Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("a.test."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+		p, _ := q.Pack()
+		c.Write(p)
+		c.SetReadDeadline(time.Now().Add(wait))
+		x := make([]byte, 2000)
+		n, err := c.Read(x)
+		var m dnsmessage.Message
+		if err == nil {
+			if err = m.Unpack(x[:n]); err == nil && m.ID != q.ID {
+				err = errors.New("wrong id")
+			}
+		}
+		return m, err
+	}
+	for i := 0; i < 3; i++ {
+		if m, err := ask(3 * time.Second); err != nil || len(m.Answers) != 1 {
+			t.Fatal(err, m)
+		}
+	}
+	if n := l.e.names.get(netip.MustParseAddr("1.2.3.4")); len(n) != 1 || n[0] != "a.test" {
+		t.Fatal("site rules must still learn names", n)
+	}
+	if ms, err := l.e.TestDNS(d); err != nil || ms <= 0 {
+		t.Fatal(ms, err)
+	}
+	a.noDial.Store(true)
+	l.e.doh.forget(l.e.links[1])
+	if _, err := ask(4 * time.Second); err != nil {
+		t.Fatal("must use the other line:", err)
+	}
+	broken.Store(true)
+	if m, err := ask(8 * time.Second); err == nil && len(m.Answers) > 0 {
+		t.Fatal("silently fell back to the line DNS")
+	}
+	if _, err := l.e.TestDNS(d); err == nil {
+		t.Fatal("test must report failure")
+	}
+}
+
+func TestTunnelLossReported(t *testing.T) {
+	a, b, in := two()
+	l := newLab(t, in, a, b)
+	l.e.tunMu.Lock()
+	dev := l.e.tun.dev
+	l.e.tunMu.Unlock()
+	dev.Close()
+	l.wait("tunnel event", time.Second, func() bool { return l.has("tunnel:") })
+	m := &memTun{out: make(chan []byte), closed: make(chan struct{})}
+	if err := l.e.startDevice(m, 1500); err != nil {
+		t.Fatal(err)
+	}
+	l.mu.Lock()
+	l.events = nil
+	l.mu.Unlock()
+	l.e.StopTun()
+	time.Sleep(50 * time.Millisecond)
+	if l.has("tunnel:") {
+		t.Fatal("a normal stop is not a loss")
+	}
+}
+
+func TestDNSLocalAnswers(t *testing.T) {
+	a, b, in := two()
+	l := newLab(t, in, a, b)
+	q := dnsmessage.Message{Header: dnsmessage.Header{ID: 7, RecursionDesired: true}, Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("x.com."), Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET}}}
+	p, _ := q.Pack()
+	var r dnsmessage.Message
+	if err := r.Unpack(l.e.resolve(p, 0, false)); err != nil || r.ID != 7 || !r.Response || r.RCode != 0 || len(r.Answers) != 0 {
+		t.Fatal(err, r)
+	}
+	l.e.SetConfig(Config{Exit: "ethernet", Strict: true})
+	q.Questions[0].Type = dnsmessage.TypeA
+	p, _ = q.Pack()
+	t0 := time.Now()
+	if err := r.Unpack(l.e.resolve(p, 0, false)); err != nil || r.RCode != dnsmessage.RCodeServerFailure || time.Since(t0) > time.Second {
+		t.Fatal(err, r.RCode, time.Since(t0))
 	}
 }
 
@@ -664,7 +973,7 @@ func TestScheduler(t *testing.T) {
 		return e
 	}
 	get := func(e *Engine, udp bool, port int) string {
-		l, err := e.pick(e.ruleFor(0, netip.Addr{}), udp, port, nil)
+		l, err := e.pick(e.ruleFor(0, netip.Addr{}, ""), udp, port, nil)
 		if err != nil {
 			return err.Error()
 		}
@@ -709,6 +1018,9 @@ func TestQuality(t *testing.T) {
 	p, j, loss, ok := quality([]float64{10, 20, -1, 30})
 	if p != 20 || j != 10 || loss != 25 || !ok {
 		t.Fatal(p, j, loss, ok)
+	}
+	if p, _, loss, _ := quality([]float64{20, 1020, 20, 20}); p != 20 || loss != 25 {
+		t.Fatal("a retransmitted SYN is a lost packet, not a slow ping:", p, loss)
 	}
 	if _, _, loss, ok := quality([]float64{-1, -1}); ok || loss != 100 {
 		t.Fatal("no successful sample must not report ping")

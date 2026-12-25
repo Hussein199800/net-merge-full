@@ -1,5 +1,19 @@
 package com.rawafid.app.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.unit.sp
+import com.rawafid.app.Usage
+import com.rawafid.app.duration
+import com.rawafid.app.totals
 import android.text.format.DateUtils
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -118,45 +132,65 @@ fun AppsScreen(s: State, apps: List<AppItem>?, a: Actions) {
     }
 }
 
+/** تقارير الاستهلاك: فترة، ثم كل خط، ثم أيام يمكن الضغط عليها، ثم الأحداث. */
 @Composable
 fun LogScreen(s: State) = LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    val now = LocalDate.now()
-    val month = s.usage.filterKeys { it.startsWith(now.toString().take(7)) }.values
-    val per = month.flatMap { it.keys }.toSet().associateWith { k -> month.sumOf { it[k]?.total ?: 0 } }.filterValues { it > 0 }.toList().sortedByDescending { it.second }
     item { LargeTitle(stringResource(R.string.tab_log), stringResource(R.string.usage_note)) }
-    item {
-        Panel {
-            Text(stringResource(R.string.month), style = T.small, color = C.mute)
-            Text(Fmt.bytes(per.sumOf { it.second }), style = T.large, color = C.ink)
-            if (per.isEmpty()) Text(stringResource(R.string.no_usage), style = T.small, color = C.mute)
-            per.forEach { (k, v) ->
-                Row(Modifier.padding(top = 10.dp)) { Text(stringResource(kindName(k)), Modifier.weight(1f), style = T.body, color = C.ink); Text(Fmt.bytes(v), style = T.head, color = C.ink) }
-                Box(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(C.soft)) { Box(Modifier.fillMaxWidth((v.toFloat() / per[0].second).coerceAtLeast(.02f)).height(10.dp).clip(CircleShape).background(C.of(k))) }
+    item { Report(s) }
+    item { Section(stringResource(R.string.events)) }
+    if (s.events.isEmpty()) item { Panel { Text(stringResource(R.string.no_events), style = T.body, color = C.mute) } }
+    items(s.events.take(100)) { EventRow(it) }
+    item { Spacer(Modifier.height(16.dp)) }
+}
+
+@Composable
+private fun Report(s: State) = Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val now = LocalDate.now()
+    val ctx = LocalContext.current
+    var sel by rememberSaveable { mutableStateOf("month") } // today | week | month أو تاريخ يوم
+    Segments(listOf("today" to stringResource(R.string.p_today), "week" to stringResource(R.string.p_week), "month" to stringResource(R.string.p_month)), sel) { sel = it }
+    val from = when (sel) { "today" -> now.toString(); "week" -> now.minusDays(6).toString(); "month" -> now.toString().take(7); else -> sel }
+    val per = totals(s.usage.filterKeys { if (sel == "month") it.startsWith(from) else if (sel == "week") it >= from else it == from }.values)
+    val sum = per.fold(Usage()) { a, (_, u) -> a + u }
+    Panel {
+        if (sel.length == 10) Text(Fmt.iso(sel), style = T.small, color = C.mute)
+        Text(Fmt.bytes(sum.total), style = T.large, color = C.ink)
+        Row(Modifier.padding(top = 4.dp)) { Metric(stringResource(R.string.down), Fmt.bytes(sum.rx)); Metric(stringResource(R.string.upl), Fmt.bytes(sum.tx)) }
+        if (per.isEmpty()) Text(stringResource(R.string.no_usage), style = T.small, color = C.mute, modifier = Modifier.padding(top = 8.dp))
+        per.forEachIndexed { i, (k, u) ->
+            Column(Modifier.padding(top = 16.dp), Arrangement.spacedBy(5.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(kindName(k)), style = T.body, color = C.ink)
+                    if (i == 0 && per.size > 1 && u.total > 0) Tag(stringResource(R.string.most))
+                    Spacer(Modifier.weight(1f))
+                    Text(Fmt.bytes(u.total), style = T.head, color = C.ink)
+                }
+                Meter(u.total.toFloat() / maxOf(per[0].second.total, 1), C.of(k))
+                if (u.up > 0) Text(listOfNotNull(stringResource(R.string.connected_for, duration(ctx, u.up)),
+                    if (u.drops == 0) stringResource(R.string.no_drops) else pluralStringResource(R.plurals.drops, u.drops, "${u.drops}"),
+                    u.ping?.let { Fmt.ms(it) }).joinToString(" · "), style = T.small, color = C.mute)
             }
         }
     }
     val days = (13 downTo 0).map { now.minusDays(it.toLong()) }.map { d -> d to (s.usage[d.toString()] ?: emptyMap()) }
     val max = days.maxOf { (_, m) -> m.values.sumOf { it.total } }
-    if (max > 0) item {
-        Panel {
-            Text(stringResource(R.string.last14), style = T.head, color = C.ink)
-            Row(Modifier.fillMaxWidth().height(130.dp).padding(top = 12.dp), Arrangement.spacedBy(5.dp), Alignment.Bottom) {
-                days.forEach { (d, m) ->
-                    val tot = m.values.sumOf { it.total }
-                    val desc = "$d ${Fmt.bytes(tot)}"
-                    Column(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = desc }, Arrangement.Bottom) {
-                        val h = 92f * tot / max
-                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))) { m.entries.sortedBy { it.key }.forEach { (k, u) -> Box(Modifier.fillMaxWidth().height((h * u.total / maxOf(tot, 1)).dp).background(C.of(k))) } }
-                        Text("${d.dayOfMonth}", style = T.label.copy(fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp)), color = C.mute, modifier = Modifier.align(Alignment.CenterHorizontally), maxLines = 1, softWrap = false)
-                    }
+    if (max > 0) Panel {
+        Text(stringResource(R.string.last14), style = T.head, color = C.ink)
+        Text(stringResource(R.string.chart_hint), style = T.small, color = C.mute)
+        Row(Modifier.fillMaxWidth().height(134.dp).padding(top = 10.dp), Arrangement.spacedBy(2.dp)) {
+            days.forEach { (d, m) ->
+                val tot = m.values.sumOf { it.total }
+                val on = sel == d.toString()
+                val desc = "$d ${Fmt.bytes(tot)}"
+                Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(if (on) C.soft else Color.Transparent)
+                    .selectable(on, role = Role.Button) { sel = if (on) "month" else d.toString() }.padding(horizontal = 2.dp, vertical = 3.dp).semantics { contentDescription = desc }, Arrangement.Bottom) {
+                    val h = 92f * tot / max
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))) { m.entries.sortedBy { it.key }.forEach { (k, u) -> Box(Modifier.fillMaxWidth().height((h * u.total / maxOf(tot, 1)).dp).background(C.of(k))) } }
+                    Text("${d.dayOfMonth}", style = T.label.copy(fontSize = 11.sp), color = if (on) C.ink else C.mute, modifier = Modifier.align(Alignment.CenterHorizontally), maxLines = 1, softWrap = false)
                 }
             }
         }
     }
-    item { Section(stringResource(R.string.events)) }
-    if (s.events.isEmpty()) item { Panel { Text(stringResource(R.string.no_events), style = T.body, color = C.mute) } }
-    items(s.events.take(100)) { EventRow(it) }
-    item { Spacer(Modifier.height(16.dp)) }
 }
 
 @Composable
@@ -171,11 +205,27 @@ private fun EventRow(e: Event) = Row(Modifier.fillMaxWidth().clip(RoundedCornerS
 fun SettingsScreen(s: State, monthCell: Long, a: Actions) = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp)) {
     val p = s.prefs
     LargeTitle(stringResource(R.string.tab_settings))
+    val ctx = LocalContext.current
+    fun open(action: String, app: Boolean = false) { runCatching { ctx.startActivity(Intent(action).apply { if (app) data = Uri.fromParts("package", ctx.packageName, null) }) } }
+    var dns by rememberSaveable { mutableStateOf(false) }
+    Section(stringResource(R.string.sec_conn))
+    Panel(pad = false) {
+        LinkRow(stringResource(R.string.dns), dnsName(p.dns)) { dns = true }
+        Hair()
+        LinkRow(stringResource(R.string.lock), stringResource(R.string.lock_d)) { open(Settings.ACTION_VPN_SETTINGS) }
+    }
     Section(stringResource(R.string.sec_run))
     Panel(pad = false) {
         SwitchRow(stringResource(R.string.boot), stringResource(R.string.boot_sub), p.startOnBoot) { v -> a.edit { it.copy(startOnBoot = v) } }
         Hair()
         SwitchRow(stringResource(R.string.notify), stringResource(R.string.notify_sub), p.notifyChanges) { v -> a.edit { it.copy(notifyChanges = v) } }
+        Hair()
+        SwitchRow(stringResource(R.string.low_power), stringResource(R.string.low_power_d), p.lowPower) { v -> a.edit { it.copy(lowPower = v) } }
+        Hair()
+        val free = ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
+        LinkRow(stringResource(R.string.bg), stringResource(if (free) R.string.bg_ok else R.string.bg_no), !free) { open(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS) }
+        Hair()
+        LinkRow(stringResource(R.string.battery), stringResource(R.string.battery_d)) { open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true) }
     }
     Panel {
         Text(stringResource(R.string.cap), style = T.body, color = C.ink)
@@ -188,13 +238,17 @@ fun SettingsScreen(s: State, monthCell: Long, a: Actions) = Column(Modifier.fill
         Text(stringResource(R.string.theme), style = T.body, color = C.ink, modifier = Modifier.padding(bottom = 8.dp))
         Segments(listOf(ThemeMode.SYSTEM to stringResource(R.string.t_system), ThemeMode.LIGHT to stringResource(R.string.t_light), ThemeMode.DARK to stringResource(R.string.t_dark)), p.theme) { v -> a.edit { it.copy(theme = v) } }
         Text(stringResource(R.string.accent), style = T.body, color = C.ink, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val dark = C.bg.red < .5f
             ACCENTS.forEachIndexed { i, (l, d) ->
                 val desc = "${stringResource(R.string.accent)} ${i + 1}"
                 Box(Modifier.size(48.dp).border(3.dp, if (p.accent == i) C.ink else C.card, CircleShape).padding(6.dp).clip(CircleShape).background(if (dark) d else l)
                     .selectable(p.accent == i, role = Role.RadioButton) { a.edit { it.copy(accent = i) } }.semantics { contentDescription = desc })
             }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp).toggleable(p.black, role = Role.Switch) { v -> a.edit { it.copy(black = v) } }, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text(stringResource(R.string.black), style = T.body, color = C.ink); Text(stringResource(R.string.black_d), style = T.small, color = C.mute) }
+            Switch(p.black, null, colors = SwitchDefaults.colors(checkedTrackColor = C.accent, checkedThumbColor = C.onAccent, uncheckedTrackColor = C.soft, uncheckedBorderColor = C.mute))
         }
         Text(stringResource(R.string.lang), style = T.body, color = C.ink, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
         Segments(listOf("" to stringResource(R.string.t_system), "ar" to "العربية", "en" to "English"), p.lang) { v -> a.edit { it.copy(lang = v) } }
@@ -205,4 +259,5 @@ fun SettingsScreen(s: State, monthCell: Long, a: Actions) = Column(Modifier.fill
     }
     Text(stringResource(R.string.version, Fmt.iso(BuildConfig.VERSION_NAME)), style = T.small, color = C.mute, modifier = Modifier.padding(6.dp))
     Spacer(Modifier.height(16.dp))
+    if (dns) Sheet({ dns = false }) { DnsSettings(s, a) }
 }

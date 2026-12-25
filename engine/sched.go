@@ -10,29 +10,83 @@ import (
 type route struct {
 	key    string
 	strict bool
+	dns    bool // سؤال DNS لا يكشف عنوانك للموقع، فيجوز أن يستعين بخط آخر إذا تأخر
 }
 
 // ruleFor الأخص أولاً: الموقع ثم التطبيق ثم عنوان الخروج العام.
-func (e *Engine) ruleFor(uid int, dst netip.Addr) route { return e.ruleForName(uid, e.names.get(dst)) }
-
-func (e *Engine) ruleForName(uid int, host string) route {
+// host الاسم المقروء من الاتصال إن عُرف؛ وإلا فأحدث اسم أعطاه DNS للعنوان.
+func (e *Engine) ruleFor(uid int, dst netip.Addr, host string) route {
 	cfg := e.config()
-	for h := host; h != ""; {
-		if k := cfg.Sites[h]; k != "" {
-			return route{k, cfg.Strict}
+	if len(cfg.Sites) > 0 {
+		if k := siteRule(&cfg, host); k != "" {
+			return route{key: k, strict: cfg.Strict}
 		}
-		_, h, _ = strings.Cut(h, ".")
+		if host == "" || strings.HasSuffix(host, "cloudflare-ech.com") { // اسم ظاهري يخفي الحقيقي
+			if n := e.names.get(dst); len(n) > 0 {
+				if k := siteRule(&cfg, n[0]); k != "" {
+					return route{key: k, strict: cfg.Strict}
+				}
+			}
+		}
 	}
 	if r := cfg.Rules[uid]; r != "" && r != "auto" {
 		return route{key: r}
 	}
-	return route{cfg.Exit, cfg.Strict && cfg.Exit != ""}
+	return route{key: cfg.Exit, strict: cfg.Strict && cfg.Exit != ""}
+}
+
+// pinned هل القاعدة خط بعينه؟
+func (r route) pinned() bool { return r.key != "" && r.key != "ping" && r.key != "nometered" }
+
+// misplaced هل صار مكان اتصال جارٍ مخالفاً للإعدادات؟
+func (e *Engine) misplaced(l *Link, r route) bool {
+	i := l.Info()
+	other := func(ok func(LinkInfo) bool) bool {
+		for _, x := range e.all() {
+			if n := x.Info(); x != l && x.st() == stUp && !n.Disabled && ok(n) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case r.pinned():
+		return i.Key != r.key && (r.strict || other(func(n LinkInfo) bool { return n.Key == r.key }))
+	case r.key == "nometered":
+		return i.Metered
+	}
+	return i.Metered && e.config().Mode == "saver" && other(func(n LinkInfo) bool { return !n.Metered && !n.Backup })
+}
+
+// reroute ينهي الاتصالات المخالفة وحدها كي تعيد التطبيقات فتحها من الخط الصحيح.
+func (e *Engine) reroute() {
+	for _, l := range e.all() {
+		l.mu.Lock()
+		fs := make([]flow, 0, len(l.flows))
+		for f := range l.flows {
+			fs = append(fs, f)
+		}
+		l.mu.Unlock()
+		for _, f := range fs {
+			if e.misplaced(l, f.route()) {
+				l.remove(f)
+				f.linkDown()
+			}
+		}
+	}
 }
 
 // pick يختار خطاً لاتصال جديد حسب القاعدة ثم الوضع العام.
 func (e *Engine) pick(r route, udp bool, port int, tried map[*Link]bool) (*Link, error) {
 	cfg := e.config()
 	rule := r.key
+	if r.pinned() && !r.dns {
+		for l := range tried { // الخط المختار يعمل لكن الموقع بطيء: لا نكشف عنواناً آخر بسبب البطء
+			if i := l.Info(); i.Key == rule && !i.Disabled && l.st() == stUp {
+				return nil, errWait
+			}
+		}
+	}
 	var up, maybe []*Link
 	for _, l := range e.all() {
 		if tried[l] || l.Info().Disabled {

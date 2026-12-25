@@ -7,11 +7,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material3.Icon
@@ -26,7 +24,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.rawafid.app.CELLULAR
@@ -103,12 +100,4 @@ fun ExitSettings(s: State, a: Actions) {
     if (p.exit.isNotEmpty() || p.sites.isNotEmpty()) Panel(pad = false) {
         SwitchRow(stringResource(R.string.strict), stringResource(R.string.strict_d), p.strict) { v -> a.edit { it.copy(strict = v) } }
     }
-}
-
-@Composable
-private fun Choice(title: String, sub: String, on: Boolean, pick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().selectable(on, role = Role.RadioButton, onClick = pick).padding(horizontal = 16.dp, vertical = 11.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-) {
-    Column(Modifier.weight(1f)) { Text(title, style = T.body, color = C.ink); Text(sub, style = T.small, color = C.mute) }
-    if (on) Icon(Icons.Rounded.Check, null, tint = C.accent)
 }

@@ -16,7 +16,7 @@ class LogicTest {
         assertTrue(r.size < 60)
     }
     @Test fun prefsRoundTrip() {
-        val p = Prefs(Mode.GAMING, mapOf("a.b" to "ping"), "cellular", true, mapOf("x.com" to "wifi"), setOf("wifi2"), setOf("cellular"), 20, ThemeMode.DARK, 2, "en", true, false)
+        val p = Prefs(Mode.GAMING, mapOf("a.b" to "ping"), "cellular", true, mapOf("x.com" to "wifi"), setOf("wifi2"), setOf("cellular"), 20, ThemeMode.DARK, 2, "en", true, false, "1.2.3.4", false, true, true)
         assertEquals(p, prefsFrom(JSONObject(p.toJson().toString())))
         assertEquals(Prefs(), prefsFrom(JSONObject("{}")))
     }
@@ -24,6 +24,28 @@ class LogicTest {
         assertEquals("example.com", siteOf(" https://www.Example.com:443/a?b=1 "))
         assertEquals("a.b.co", siteOf("a.b.co"))
         for (x in listOf("", "localhost", "a b.com", "1.2.3.4", "-x.com")) assertEquals(x, null, siteOf(x))
+    }
+    @Test fun dns() {
+        assertEquals(listOf("1.1.1.1", "8.8.8.8"), dnsFrom("1.1.1.1, 8.8.8.8")!!.servers)
+        assertEquals("https://dns.example/q", dnsFrom(" https://dns.example/q ")!!.doh)
+        for (x in listOf("", "1.1.1", "1.1.1.256", "::1", "http://a.b/q", "https://", "https://u:p@a.b/", "abc")) assertEquals(x, null, dnsFrom(x))
+        assertEquals("", DNS_PRESETS["google"]!!.json(false).getString("doh"))
+        assertTrue(DNS_PRESETS.values.all { it.doh.startsWith("https://") && dnsFrom(it.servers.joinToString(",")) != null })
+        assertEquals(null, Prefs().dnsServer())
+    }
+    @Test fun qualityAndBest() {
+        val a = LinkUi(1, WIFI, "", LinkState.UP, ping = 15.0, jitter = 1.0)
+        val b = a.copy(id = 2, key = CELLULAR, ping = 90.0, jitter = 20.0, loss = 10.0)
+        assertEquals(Grade.EXCELLENT, grade(a)); assertTrue(score(b)!! < score(a)!!); assertEquals(Grade.POOR, grade(a.copy(loss = 40.0)))
+        assertEquals(null, score(a.copy(ping = null)))
+        assertEquals(a, bestLink(listOf(b, a))); assertEquals(null, bestLink(listOf(a))); assertEquals(null, bestLink(listOf(a, b.copy(state = LinkState.DOWN))))
+    }
+    @Test fun reports() {
+        val t = totals(listOf(mapOf(WIFI to Usage(100, 10, 60, 1, 600, 60)), mapOf(WIFI to Usage(50, 0, 60, 0, 1800, 60), CELLULAR to Usage(900, 0))))
+        assertEquals(CELLULAR, t[0].first)
+        val w = t[1].second
+        assertEquals(160, w.total); assertEquals(1, w.drops); assertEquals(120, w.up); assertEquals(20.0, w.ping!!, .01)
+        assertEquals(null, Usage(1, 1).ping)
     }
     @Test fun usable() {
         val l = LinkUi(1, WIFI, "", LinkState.UP)

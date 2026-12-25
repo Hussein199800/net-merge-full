@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.rawafid.app.ui.Actions
 import com.rawafid.app.ui.AppItem
 import com.rawafid.app.ui.C
+import com.rawafid.app.ui.DnsSettings
 import com.rawafid.app.ui.ExitSettings
 import com.rawafid.app.ui.LinkDetails
 import com.rawafid.app.ui.RawafidTheme
@@ -44,6 +45,7 @@ class ShotsTest {
         override fun toggle() { toggles++ }
         override fun edit(f: (Prefs) -> Prefs) {}
         override fun speedTest(key: String) {}
+        override fun testDns() {}
         override fun connectSecond(ssid: String, pass: String?, wpa3: Boolean) {}
         override fun disconnectSecond() {}
     }
@@ -53,14 +55,14 @@ class ShotsTest {
         LinkUi(3, CELLULAR, "Touch", LinkState.UP, metered = true, rxRate = 4.4e6, txRate = .8e6, ping = 41.0, jitter = 9.0, ip = "192.0.2.9", country = "LB"),
     )
     private val on = State(true, links, history = (0..89).map { 9e6f + 6e6f * kotlin.math.sin(it / 7f) }, second = SecondWifi.CONNECTED, secondSsid = "Office",
-        usage = (0..13L).associate { LocalDate.now().minusDays(it).toString() to mapOf(WIFI to Usage(3_000_000_000 - it * 150_000_000, 1_000_000), CELLULAR to Usage(700_000_000 + it * 30_000_000, 0)) },
+        usage = (0..13L).associate { LocalDate.now().minusDays(it).toString() to mapOf(WIFI to Usage(3_000_000_000 - it * 150_000_000, 210_000_000, 30_000, if (it == 2L) 2 else 0, 30_000L * 19, 30_000), CELLULAR to Usage(700_000_000 + it * 30_000_000, 60_000_000, 28_000, 1, 28_000L * 44, 28_000)) },
         events = listOf(Event(System.currentTimeMillis(), "down", WIFI, "Wi-Fi 5 GHz"), Event(System.currentTimeMillis() - 90_000, "up", WIFI, "Wi-Fi 5 GHz"), Event(System.currentTimeMillis() - 200_000_000, "cap80", CELLULAR, "")),
         prefs = Prefs(rules = mapOf("game" to "ping", "bank" to WIFI)))
     private val apps = listOf("المتصفح" to "b", "تدفّق" to "t", "لعبة" to "game", "تطبيق البنك" to "bank").mapIndexed { i, (l, p) -> AppItem(p, i, l, null) }
 
     private fun shot(name: String, dark: Boolean = false, ltr: Boolean = false, ui: @Composable () -> Unit) {
         rule.mainClock.autoAdvance = false
-        rule.setContent { CompositionLocalProvider(LocalLayoutDirection provides if (ltr) LayoutDirection.Ltr else LayoutDirection.Rtl) { RawafidTheme(if (dark) ThemeMode.DARK else ThemeMode.LIGHT, 0, ui) } }
+        rule.setContent { CompositionLocalProvider(LocalLayoutDirection provides if (ltr) LayoutDirection.Ltr else LayoutDirection.Rtl) { RawafidTheme(if (dark) ThemeMode.DARK else ThemeMode.LIGHT, 0, content = ui) } }
         rule.mainClock.advanceTimeBy(1500)
         rule.onRoot().assertExists()
         val v = rule.activity.window.decorView
@@ -78,7 +80,9 @@ class ShotsTest {
     @Test @Config(qualifiers = "en-ldltr-w360dp-h740dp-xhdpi") fun homeEnglish() = shot("home-en", ltr = true) { Root(on, apps, 0, act) }
     @Test fun apps() = shot("apps") { Root(on, apps, 0, act, 1) }
     @Test fun log() = shot("log") { Root(on, apps, 0, act, 2) }
-    @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1500dp-xhdpi") fun settings() = shot("settings") { Root(on, apps, 1_200_000_000, act, 3) }
+    @Test @Config(qualifiers = "ar-ldrtl-w411dp-h2300dp-xhdpi") fun settings() = shot("settings") { Root(on, apps, 1_200_000_000, act, 3) }
     @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1300dp-xhdpi") fun exit() = shot("exit") { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { ExitSettings(on.copy(prefs = Prefs(exit = CELLULAR, sites = mapOf("example.com" to WIFI))), act) } }
-    @Test fun details() = shot("details") { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { LinkDetails(links[0], on.copy(tests = mapOf(WIFI to Result.success(SpeedResult(88e6, 21e6, 91_000_000)))), act) } }
+    @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1300dp-xhdpi") fun logFull() = shot("log-full") { Root(on, apps, 0, act, 2) }
+    @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1300dp-xhdpi") fun dns() = shot("dns", true) { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { DnsSettings(on.copy(prefs = Prefs(dns = "cloudflare"), dnsTests = mapOf("cloudflare" to 14.2, "google" to 21.0, "quad9" to 33.0, "adguard" to null, "family" to 15.0)), act) } }
+    @Test fun details() = shot("details") { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { LinkDetails(links[0], on.copy(tests = mapOf(WIFI to Result.success(SpeedResult(88e6, 21e6, 91_000_000, 18.0, 96.0)))), act) } }
 }

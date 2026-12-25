@@ -44,6 +44,9 @@ func main() {
 	}
 	e.SetLinks(ls)
 	e.SetConfig(engine.Config{Mode: "speed"})
+	if c, err := engine.ParseConfig(os.Getenv("NETLAB_CONFIG")); err == nil {
+		e.SetConfig(c)
+	}
 	if err := e.StartTun(fd, 1500); err != nil {
 		panic(err)
 	}

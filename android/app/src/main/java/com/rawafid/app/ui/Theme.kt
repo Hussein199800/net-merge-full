@@ -39,12 +39,13 @@ data class Palette(
 val ACCENTS = listOf(
     Color(0xFF0B7F63) to Color(0xFF34D6AE), Color(0xFF1B5FC4) to Color(0xFF6CB2FF),
     Color(0xFF6A3FCB) to Color(0xFFB79DFF), Color(0xFFB0325F) to Color(0xFFFF8FB1),
+    Color(0xFFA85008) to Color(0xFFFFB26B), Color(0xFF142B4A) to Color(0xFF9DB8DE),
 )
 
-fun palette(dark: Boolean, accent: Int): Palette {
+fun palette(dark: Boolean, accent: Int, black: Boolean = false): Palette {
     val a = ACCENTS.getOrElse(accent) { ACCENTS[0] }
     return if (dark) Palette(
-        Color(0xFF0B0F15), Color(0xFF171C24), Color(0xFF222933), Color(0xFFF1F4F8), Color(0xFF9AA5B3), Color(0xFF29313C), a.second, Color(0xFF06131F),
+        if (black) Color.Black else Color(0xFF0B0F15), if (black) Color(0xFF10141A) else Color(0xFF171C24), Color(0xFF222933), Color(0xFFF1F4F8), Color(0xFF9AA5B3), Color(0xFF29313C), a.second, Color(0xFF06131F),
         Color(0xFF34D6AE), Color(0xFFB79DFF), Color(0xFF6CB2FF), Color(0xFFFFC266), Color(0xFFFFC266), Color(0xFFFF9AA0), Color(0xFF5FDDA6),
     ) else Palette(
         Color(0xFFF2F4F8), Color.White, Color(0xFFE8ECF2), Color(0xFF0F1B2D), Color(0xFF5A6677), Color(0xFFE4E8EE), a.first, Color.White,
@@ -67,9 +68,9 @@ object T {
 }
 
 @Composable
-fun RawafidTheme(mode: ThemeMode, accent: Int, content: @Composable () -> Unit) {
+fun RawafidTheme(mode: ThemeMode, accent: Int, black: Boolean = false, content: @Composable () -> Unit) {
     val dark = when (mode) { ThemeMode.SYSTEM -> isSystemInDarkTheme(); ThemeMode.DARK -> true; ThemeMode.LIGHT -> false }
-    val p = palette(dark, accent)
+    val p = palette(dark, accent, black)
     val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
         primary = p.accent, onPrimary = p.onAccent, background = p.bg, onBackground = p.ink, surface = p.card, onSurface = p.ink,
         surfaceVariant = p.soft, onSurfaceVariant = p.mute, outline = p.mute, outlineVariant = p.line, surfaceContainerLow = p.card,

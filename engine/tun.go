@@ -106,6 +106,7 @@ func (e *Engine) startDevice(dev io.ReadWriteCloser, mtu int) error {
 	e.tunMu.Lock()
 	e.tun = t
 	e.tunMu.Unlock()
+	e.wakeAll()
 	go t.readLoop(ch, mtu)
 	return nil
 }
@@ -115,11 +116,21 @@ func (t *tunnel) readLoop(ch *channel.Endpoint, mtu int) {
 	for {
 		n, err := t.dev.Read(b)
 		if err != nil {
+			t.e.tunMu.Lock()
+			died := t.e.tun == t // لم يوقفه أحد: زال النفق من تحتنا
+			t.e.tunMu.Unlock()
 			t.e.stop(t)
+			if died {
+				t.e.host.Event("tunnel", "", "")
+			}
 			return
 		}
 		// IPv4 وTCP/UDP فقط. لا نجيب عن ICMP بدل الخادم الحقيقي، فذلك قياس مزيف.
 		if n < 20 || b[0]>>4 != 4 || (b[9] != 6 && b[9] != 17) {
+			continue
+		}
+		if dst, ok := udpDst(b[:n]); ok && t.e.quicUnclear(dst) {
+			t.dev.Write(unreachable(b[:n]))
 			continue
 		}
 		p := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(b[:n])})
@@ -160,6 +171,10 @@ func (t *tunnel) owner(proto int, src, dst netip.AddrPort) int {
 // ---- TCP ----
 
 type tcpFlow struct {
+	t    *tunnel
+	uid  int
+	dst  netip.AddrPort
+	host string
 	app  *gonet.TCPConn
 	ep   tcpip.Endpoint
 	up   net.Conn
@@ -167,7 +182,8 @@ type tcpFlow struct {
 	born int64
 }
 
-func (f *tcpFlow) linkDown() { f.ep.Abort(); f.up.Close() }
+func (f *tcpFlow) route() route { return f.t.e.ruleFor(f.uid, f.dst.Addr(), f.host) }
+func (f *tcpFlow) linkDown()    { f.ep.Abort(); f.up.Close() }
 
 // busy نشط خلال آخر ثانيتين؛ الاتصالات الخاملة لا تؤثر في التوزيع.
 func (f *tcpFlow) busy(now int64) bool { return now-f.last.Load() < 2000 || now-f.born < 2000 }
@@ -179,14 +195,17 @@ func (t *tunnel) onTCP(r *tcp.ForwarderRequest) {
 	var up net.Conn
 	var l *Link
 	isDNS := dst.Addr() == t.dns
+	// مع قواعد المواقع نقبل اتصال التطبيق أولاً لنعرف الموقع، ثم نختار الخط
+	peek := !isDNS && (dst.Port() == 443 || dst.Port() == 80) && len(t.e.config().Sites) > 0
+	host := ""
 	if isDNS {
 		if dst.Port() != 53 {
 			r.Complete(true)
 			return
 		}
-	} else {
+	} else if !peek {
 		var err error
-		if up, l, err = t.e.connect(t.e.ctx, uid, "tcp", dst.String(), false, int(dst.Port()), dst.Addr()); err != nil {
+		if up, l, err = t.e.connect(t.e.ctx, t.e.ruleFor(uid, dst.Addr(), ""), "tcp", dst.String(), int(dst.Port())); err != nil {
 			r.Complete(true)
 			return
 		}
@@ -216,7 +235,20 @@ func (t *tunnel) onTCP(r *tcp.ForwarderRequest) {
 			}
 		}
 	}
-	f := &tcpFlow{app: app, ep: ep, up: up, born: nowMs()}
+	var from net.Conn = app
+	if peek {
+		name, p, err := peekName(app)
+		if err != nil {
+			app.Close()
+			return
+		}
+		host, from = name, p
+		if up, l, err = t.e.connect(t.e.ctx, t.e.ruleFor(uid, dst.Addr(), host), "tcp", dst.String(), int(dst.Port())); err != nil {
+			ep.Abort()
+			return
+		}
+	}
+	f := &tcpFlow{t: t, uid: uid, dst: dst, host: host, app: app, ep: ep, up: up, born: nowMs()}
 	if !l.add(f) {
 		f.linkDown()
 		return
@@ -224,7 +256,7 @@ func (t *tunnel) onTCP(r *tcp.ForwarderRequest) {
 	defer l.remove(f)
 	cnt := t.e.appCounter(uid)
 	done := make(chan struct{})
-	go func() { f.pipe(up, app, cnt); close(done) }()
+	go func() { f.pipe(up, from, cnt); close(done) }()
 	f.pipe(app, up, cnt)
 	<-done
 	app.Close()
@@ -277,6 +309,7 @@ type udpFlow struct {
 	shut bool
 }
 
+func (f *udpFlow) route() route        { return f.t.e.ruleFor(f.uid, f.dst.Addr(), "") }
 func (f *udpFlow) busy(now int64) bool { return now-f.last.Load() < 2000 }
 
 // linkDown لا ينهي الجلسة: الحزمة التالية تُرسل من خط آخر، وبروتوكولات مثل QUIC قد تتابع دون انقطاع.
@@ -313,7 +346,7 @@ func (f *udpFlow) upstream() (net.Conn, error) {
 	if f.up != nil {
 		return f.up, nil
 	}
-	l, err := f.t.e.pick(f.t.e.ruleFor(f.uid, f.dst.Addr()), true, int(f.dst.Port()), nil)
+	l, err := f.t.e.pick(f.route(), true, int(f.dst.Port()), nil)
 	if err != nil {
 		return nil, err
 	}
