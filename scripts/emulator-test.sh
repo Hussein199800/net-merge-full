@@ -13,7 +13,7 @@ if ! cell; then
 fi
 adb shell svc wifi enable; sleep 5
 adb logcat -c
-adb shell am instrument -w $P.test/androidx.test.runner.AndroidJUnitRunner | tee emu/result.txt
+timeout 480 adb shell am instrument -w $P.test/androidx.test.runner.AndroidJUnitRunner | tee emu/result.txt
 grep -q "^OK (" emu/result.txt || ok=1
 adb pull /sdcard/Android/data/$P/files emu/ 2>/dev/null
 adb logcat -d > emu/logcat.txt

@@ -144,14 +144,22 @@ class MergeService : VpnService() {
  */
 class Keeper : android.app.Service() {
     override fun onBind(i: Intent?) = null
-    override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
-        if (i == null) { // أعادها النظام بعد موت العملية
-            if (!core.store.wanted || VpnService.prepare(this) != null) { stopSelf(); return START_NOT_STICKY }
+    /**
+     * [MergeService] يشغّلنا والدمج عامل. فإن أُنشئنا وهو متوقف فقد أعادنا النظام بعد موت العملية.
+     * نتصرف هنا لا في onStartCommand: Android 10 قد يوقف الخدمة «لخمول التطبيق» قبل أن يصلها.
+     */
+    override fun onCreate() {
+        super.onCreate()
+        val app = applicationContext
+        fun recover() {
+            if (app.core.state.value.merging || !app.core.store.wanted || VpnService.prepare(app) != null) return
             Log.w("rawafid", "process was killed, merging again")
-            try { core.start(this) } catch (e: Exception) { Log.e("rawafid", "restart", e) }
+            try { app.core.start(app) } catch (e: Exception) { Log.e("rawafid", "restart", e) }
         }
-        return START_STICKY
+        recover()
+        android.os.Handler(mainLooper).postDelayed(::recover, 3000)
     }
+    override fun onStartCommand(i: Intent?, flags: Int, id: Int) = START_STICKY
 }
 
 class MergeTile : TileService() {
