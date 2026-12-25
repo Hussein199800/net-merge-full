@@ -4,18 +4,28 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"syscall"
 	"time"
 )
 
+// pingDNS سؤال عن الجذر، يجيبه كل خادم أسماء.
+var pingDNS = []byte{0x52, 0x56, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1}
+
 // probeOnce زمن فتح اتصال TCP حقيقي عبر الخط. رفض الاتصال يعني أن الخط يعمل.
 func (e *Engine) probeOnce(l *Link, target string, limit time.Duration) (float64, bool) {
 	ctx, cancel := context.WithTimeout(e.ctx, limit)
 	defer cancel()
 	t := time.Now()
-	c, err := e.dial(ctx, l, "tcp", target)
+	if _, ok := l.core().(*ssCore); ok {
+		// خادم Shadowsocks يقبل الاتصال حتى بمفتاح خاطئ: لا يثبت عمله إلا جواب حقيقي
+		h, _, _ := net.SplitHostPort(target)
+		ok := e.ask(ctx, l, h, pingDNS, true) != nil
+		return float64(time.Since(t).Microseconds()) / 1000, ok
+	}
+	c, err := e.open(ctx, l, "tcp", target)
 	if err != nil && !errors.Is(err, syscall.ECONNREFUSED) {
 		return 0, false
 	}
@@ -157,6 +167,9 @@ func (e *Engine) record(l *Link, ms float64, ok bool) {
 		l.samples = l.samples[1:]
 	}
 	fails := l.fails
+	if !ok && l.vpn != nil && fails%2 == 0 {
+		defer l.vpn.core.rotate()
+	}
 	p, _, loss, meas := quality(l.samples)
 	weakBefore := l.weak
 	if len(l.samples) >= 5 && meas {
@@ -188,6 +201,9 @@ func (e *Engine) record(l *Link, ms float64, ok bool) {
 		l.mu.Unlock()
 		l.state.Store(int32(stUp))
 		e.event("up", l)
+		if v := e.currentVPN(); v != nil && l.vpn == nil && v.l.st() != stUp {
+			v.l.wake() // خط جديد قد يصل إلى خادم النفق
+		}
 		if e.config().Mode == "saver" {
 			e.reroute() // عاد خط غير محدود: لا نكمل على بيانات الهاتف
 		}
@@ -196,7 +212,9 @@ func (e *Engine) record(l *Link, ms float64, ok bool) {
 		if prev == stUp {
 			e.event("down", l)
 		}
-		l.dropFlows()
+		if l.vpn == nil { // ما بداخل النفق يكمل إذا عاد من خط آخر
+			l.dropFlows()
+		}
 		e.doh.forget(l)
 	case ok && weak != weakBefore:
 		if weak {

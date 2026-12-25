@@ -50,6 +50,26 @@ func (m *Engine) SetConfig(js string) error {
 	return err
 }
 
+// CheckVPN يتعرف على إعداد VPN ويعيد وصفه JSON. نص الخطأ رمز: conf، kind، ipv4، split، files.
+func CheckVPN(conf string) (string, error) {
+	i, err := engine.CheckVPN(conf)
+	if err != nil {
+		return "", err
+	}
+	b, _ := json.Marshal(i)
+	return string(b), nil
+}
+
+// TestVPN يتصل بالخادم فعلاً ويعيد JSON فيه ip وcountry وping. نص الخطأ: handshake أو auth أو net.
+func (m *Engine) TestVPN(conf string) (string, error) {
+	r, err := m.e.TestVPN(conf)
+	if err != nil {
+		return "", err
+	}
+	b, _ := json.Marshal(r)
+	return string(b), nil
+}
+
 // TestDNS زمن جواب الخادم بالمللي ثانية.
 func (m *Engine) TestDNS(js string) (float64, error) {
 	var d engine.DNSConfig

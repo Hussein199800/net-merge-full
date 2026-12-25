@@ -51,6 +51,9 @@ func (r route) pinned() bool { return r.key != "" && r.key != "ping" && r.key !=
 // misplaced هل صار مكان اتصال جارٍ مخالفاً للإعدادات؟
 func (e *Engine) misplaced(l *Link, r route) bool {
 	i := l.Info()
+	if (r.key == VPNKey) != (i.Key == VPNKey) {
+		return true
+	}
 	other := func(ok func(LinkInfo) bool) bool {
 		for _, x := range e.all() {
 			if n := x.Info(); x != l && x.st() == stUp && !n.Disabled && ok(n) {
@@ -70,7 +73,7 @@ func (e *Engine) misplaced(l *Link, r route) bool {
 
 // reroute ينهي الاتصالات المخالفة وحدها كي تعيد التطبيقات فتحها من الخط الصحيح.
 func (e *Engine) reroute() {
-	for _, l := range e.all() {
+	for _, l := range e.every() {
 		l.mu.Lock()
 		fs := make([]flow, 0, len(l.flows))
 		for f := range l.flows {
@@ -90,6 +93,16 @@ func (e *Engine) reroute() {
 func (e *Engine) pick(r route, udp bool, port int, tried map[*Link]bool) (*Link, error) {
 	cfg := e.config()
 	rule := r.key
+	if rule == VPNKey { // هو أو لا شيء: من طلب إخفاء عنوانه لا نكشفه إذا سقط النفق
+		v := e.currentVPN()
+		switch {
+		case v == nil || v.l.st() == stDown:
+			return nil, errBlocked
+		case tried[v.l]:
+			return nil, errWait
+		}
+		return v.l, nil
+	}
 	if r.pinned() && !r.dns {
 		for l := range tried { // الخط المختار يعمل لكن الموقع بطيء: لا نكشف عنواناً آخر بسبب البطء
 			if i := l.Info(); i.Key == rule && !i.Disabled && l.st() == stUp {
@@ -232,6 +245,6 @@ func spread(c []*Link, meteredFactor float64) *Link {
 		if l.Info().Metered {
 			w *= meteredFactor
 		}
-		return float64(l.busyFlows(now)+1) / w
+		return float64(l.busyFlows(now)+int(l.opening.Load())+1) / w
 	})
 }

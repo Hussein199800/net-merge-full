@@ -18,12 +18,12 @@ const speedHost = "https://speed.cloudflare.com"
 // سقف ما يستهلكه القياس. دونه يبتلع خط 5G سريع أكثر من 1 GB من الباقة في ثوانٍ.
 const maxDown, maxUp = 200e6, 50e6
 
-// httpClient عميل تمر كل طلباته، ومنها DNS، عبر الخط المحدد.
-func (e *Engine) httpClient(l *Link) *http.Client {
-	res := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+// resolver يسأل خوادم DNS الخط من الخط نفسه.
+func (e *Engine) resolver(l *Link) *net.Resolver {
+	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		var last error
 		for _, s := range dnsServers(l) {
-			c, err := e.dial(ctx, l, network, hostPort(s))
+			c, err := e.open(ctx, l, network, hostPort(s))
 			if err == nil {
 				return c, nil
 			}
@@ -31,6 +31,11 @@ func (e *Engine) httpClient(l *Link) *http.Client {
 		}
 		return nil, last
 	}}
+}
+
+// httpClient عميل تمر كل طلباته، ومنها DNS، عبر الخط المحدد.
+func (e *Engine) httpClient(l *Link) *http.Client {
+	res := e.resolver(l)
 	return &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			h, p, err := net.SplitHostPort(addr)
@@ -45,7 +50,7 @@ func (e *Engine) httpClient(l *Link) *http.Client {
 			}
 			var last error = errNoLink
 			for _, ip := range ips {
-				c, err := e.dial(ctx, l, "tcp", net.JoinHostPort(ip, p))
+				c, err := e.open(ctx, l, "tcp", net.JoinHostPort(ip, p))
 				if err == nil {
 					return &counted{c, l}, nil
 				}

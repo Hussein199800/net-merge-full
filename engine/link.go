@@ -33,8 +33,11 @@ const probeWindow = 20
 
 // Link خط واحد مع قياساته.
 type Link struct {
-	rx, tx atomic.Int64
-	state  atomic.Int32
+	rx, tx  atomic.Int64
+	state   atomic.Int32
+	opening atomic.Int32 // اتصالات اختارت الخط ولم تُسجل عليه بعد
+
+	vpn *vpnTun // غير nil: خط افتراضي
 
 	mu       sync.Mutex
 	info     LinkInfo
@@ -70,6 +73,13 @@ func newLink(i LinkInfo) *Link {
 
 func (l *Link) Info() LinkInfo { l.mu.Lock(); defer l.mu.Unlock(); return l.info }
 func (l *Link) st() linkState  { return linkState(l.state.Load()) }
+
+func (l *Link) core() vpnCore {
+	if l.vpn == nil {
+		return nil
+	}
+	return l.vpn.core
+}
 
 func (l *Link) wake() {
 	select {

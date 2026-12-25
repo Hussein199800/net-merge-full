@@ -175,7 +175,7 @@ func newLab(t testing.TB, infos []LinkInfo, fl ...*fakeLink) *lab {
 		l.links[f.id] = f
 	}
 	l.e = New(l)
-	l.e.probeTargets = []string{probe.Addr().String()}
+	l.e.probeTargets = []string{"192.0.2.1:443"} // عنوان وهمي: يصل إلى probe من الخط ومن داخل النفق
 	l.e.ipURL = ""
 	l.e.SetActive(true)
 	l.e.dial = func(ctx context.Context, k *Link, network, addr string) (net.Conn, error) {
@@ -183,6 +183,9 @@ func newLab(t testing.TB, infos []LinkInfo, fl ...*fakeLink) *lab {
 		f.dials.Add(1)
 		if r := l.remap.Load(); r != nil {
 			addr = (*r)(f.id, network, addr)
+		}
+		if addr == "192.0.2.1:443" {
+			addr = probe.Addr().String()
 		}
 		select {
 		case <-time.After(f.delay + time.Duration(f.slow.Load())):

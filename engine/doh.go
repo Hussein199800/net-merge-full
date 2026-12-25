@@ -80,7 +80,7 @@ func (e *Engine) newDoH(l *Link, d DNSConfig) *http.Client {
 			var last error
 			for _, s := range d.Servers {
 				one, cancel := context.WithTimeout(ctx, 2*time.Second)
-				k, err := e.dial(one, l, "tcp", net.JoinHostPort(s, port))
+				k, err := e.open(one, l, "tcp", net.JoinHostPort(s, port))
 				cancel()
 				if err == nil {
 					return &counted{k, l}, nil

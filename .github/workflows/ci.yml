@@ -16,6 +16,9 @@ jobs:
         with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
       - run: scripts/test-engine.sh
       - run: sudo env "PATH=$PATH" "HOME=$HOME" scripts/netlab.sh
+      - run: |
+          sudo apt-get install -y openvpn shadowsocks-libev
+          sudo env "PATH=$PATH" "HOME=$HOME" scripts/vpnlab.sh
   apk:
     runs-on: ubuntu-24.04
     steps:

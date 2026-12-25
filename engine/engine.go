@@ -44,6 +44,7 @@ type Config struct {
 	// LowPower يباعد فحص الخطوط الخاملة. الانقطاع أثناء الاستخدام يُكتشف بالسرعة نفسها.
 	LowPower bool      `json:"lowPower"`
 	DNS      DNSConfig `json:"dns"`
+	VPN      string    `json:"vpn"` // إعداد WireGuard أو OpenVPN أو مفتاح ss://، أو فارغ. المفتاح vpn في Exit وRules وSites يشير إليه
 }
 
 type dialFunc func(ctx context.Context, l *Link, network, addr string) (net.Conn, error)
@@ -55,14 +56,17 @@ type Engine struct {
 	mu     sync.RWMutex
 	links  map[int64]*Link
 	cfg    Config
+	vpn    *vpnTun
 	sticky int64 // الخط الأساسي في وضع الاستقرار
 
 	active atomic.Bool // الواجهة مفتوحة: قياس أسرع
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	tunMu sync.Mutex
-	tun   *tunnel
+	pickMu sync.Mutex
+	vpnMu  sync.Mutex // تبديل النفق واحداً واحداً
+	tunMu  sync.Mutex
+	tun    *tunnel
 
 	names   nameCache
 	tickNow chan struct{}
@@ -91,6 +95,7 @@ func New(h Host) *Engine {
 // Close يوقف كل شيء نهائياً.
 func (e *Engine) Close() {
 	e.StopTun()
+	e.setVPN("")
 	e.cancel()
 	e.SetLinks(nil)
 }
@@ -107,7 +112,8 @@ func (e *Engine) SetConfig(c Config) {
 	old := e.cfg
 	e.cfg = c
 	e.mu.Unlock()
-	if old.Exit != c.Exit || old.Strict != c.Strict || old.Mode != c.Mode || !maps.Equal(old.Sites, c.Sites) || !maps.Equal(old.Rules, c.Rules) {
+	e.setVPN(c.VPN)
+	if old.VPN != c.VPN || old.Exit != c.Exit || old.Strict != c.Strict || old.Mode != c.Mode || !maps.Equal(old.Sites, c.Sites) || !maps.Equal(old.Rules, c.Rules) {
 		e.reroute()
 	}
 }
@@ -178,7 +184,7 @@ func (e *Engine) event(kind string, l *Link) {
 func (e *Engine) running() bool { e.tunMu.Lock(); defer e.tunMu.Unlock(); return e.tun != nil }
 
 func (e *Engine) wakeAll() {
-	for _, l := range e.all() {
+	for _, l := range e.every() {
 		l.wake()
 	}
 	select {
@@ -206,7 +212,7 @@ func (e *Engine) tickLoop() {
 			}
 		}
 		now := time.Now()
-		for _, l := range e.all() {
+		for _, l := range e.every() {
 			if l.tick(now.Sub(last).Seconds()) {
 				l.wake()
 			}
@@ -229,7 +235,12 @@ func (e *Engine) connect(ctx context.Context, rule route, network, addr string, 
 	pending := 0
 	var last error = errNoLink
 	launch := func() bool {
+		e.pickMu.Lock() // اتصالات تُفتح في اللحظة نفسها ترى بعضها فلا تختار كلها خطاً واحداً
 		l, err := e.pick(rule, false, port, tried)
+		if err == nil {
+			l.opening.Add(1)
+		}
+		e.pickMu.Unlock()
 		if err != nil {
 			if len(tried) == 0 {
 				last = err
@@ -239,7 +250,8 @@ func (e *Engine) connect(ctx context.Context, rule route, network, addr string, 
 		tried[l] = true
 		pending++
 		go func() {
-			c, err := e.dial(ctx, l, network, addr)
+			c, err := e.open(ctx, l, network, addr)
+			time.AfterFunc(50*time.Millisecond, func() { l.opening.Add(-1) })
 			ch <- res{c, l, err}
 		}()
 		return true
@@ -321,6 +333,7 @@ type LinkSnap struct {
 type Snap struct {
 	Running bool          `json:"running"`
 	Links   []LinkSnap    `json:"links"`
+	VPN     *VPNSnap      `json:"vpn"` // عداداته داخلة أصلاً في عدادات الخط الذي يحمله
 	Apps    map[int]int64 `json:"apps"`
 }
 
@@ -330,12 +343,10 @@ func (e *Engine) Snapshot() Snap {
 	s.Running = e.tun != nil
 	e.tunMu.Unlock()
 	for _, l := range e.all() {
-		l.mu.Lock()
-		p, j, lo, ok := quality(l.samples)
-		s.Links = append(s.Links, LinkSnap{ID: l.info.ID, Key: l.info.Key, Name: l.info.Name, State: []string{"unknown", "up", "down"}[l.st()],
-			Rx: l.rx.Load(), Tx: l.tx.Load(), RxRate: l.rxRate, TxRate: l.txRate, Measured: ok, Ping: p, Jitter: j, Loss: lo,
-			Weak: l.weak, Flows: len(l.flows), IP: l.publicIP, Country: l.country})
-		l.mu.Unlock()
+		s.Links = append(s.Links, l.snap())
+	}
+	if v := e.currentVPN(); v != nil {
+		s.VPN = &VPNSnap{v.l.snap(), v.core.via(), v.core.since(), v.core.failure()}
 	}
 	e.appMu.Lock()
 	for u, c := range e.apps {
@@ -343,6 +354,15 @@ func (e *Engine) Snapshot() Snap {
 	}
 	e.appMu.Unlock()
 	return s
+}
+
+func (l *Link) snap() LinkSnap {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	p, j, lo, ok := quality(l.samples)
+	return LinkSnap{ID: l.info.ID, Key: l.info.Key, Name: l.info.Name, State: []string{"unknown", "up", "down"}[l.st()],
+		Rx: l.rx.Load(), Tx: l.tx.Load(), RxRate: l.rxRate, TxRate: l.txRate, Measured: ok, Ping: p, Jitter: j, Loss: lo,
+		Weak: l.weak, Flows: len(l.flows), IP: l.publicIP, Country: l.country}
 }
 
 func ParseLinks(s string) (r []LinkInfo, err error) { err = json.Unmarshal([]byte(s), &r); return }

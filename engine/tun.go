@@ -157,7 +157,7 @@ func (e *Engine) stop(t *tunnel) {
 	e.tunMu.Unlock()
 	t.once.Do(func() {
 		t.dev.Close()
-		for _, l := range e.all() {
+		for _, l := range e.every() {
 			l.dropFlows()
 		}
 		t.s.Destroy()
@@ -350,7 +350,7 @@ func (f *udpFlow) upstream() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := f.t.e.dial(f.t.e.ctx, l, "udp", f.dst.String())
+	raw, err := f.t.e.open(f.t.e.ctx, l, "udp", f.dst.String())
 	if err != nil {
 		l.wake()
 		return nil, err

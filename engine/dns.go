@@ -66,11 +66,15 @@ func (e *Engine) resolve(q []byte, uid int, tcp bool) []byte {
 func (e *Engine) ask(ctx context.Context, l *Link, server string, q []byte, tcp bool) []byte {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
+	// كثير من خوادم Shadowsocks لا تمرر UDP، وDNS عبر TCP يعمل معها كلها
+	if _, ok := l.core().(*ssCore); ok {
+		tcp = true
+	}
 	network := "udp"
 	if tcp {
 		network = "tcp"
 	}
-	raw, err := e.dial(ctx, l, network, hostPort(server))
+	raw, err := e.open(ctx, l, network, hostPort(server))
 	if err != nil {
 		return nil
 	}
