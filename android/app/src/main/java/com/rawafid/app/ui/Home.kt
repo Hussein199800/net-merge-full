@@ -13,7 +13,10 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.ui.platform.LocalDensity
+import com.rawafid.app.Status
+import com.rawafid.app.VPN
 import com.rawafid.app.WIFI2
+import com.rawafid.app.status
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -93,6 +96,16 @@ interface Actions {
     fun importPrefs()
     fun connectSecond(ssid: String, pass: String?, wpa3: Boolean)
     fun disconnectSecond()
+    fun pickVpnFile()
+    fun draftVpn(text: String?)
+    fun checkVpn(text: String): Result<org.json.JSONObject>
+    fun addVpn(text: String, name: String)
+    fun removeVpn(id: String)
+    fun testVpn(id: String)
+    fun checkWifi(live: Boolean)
+    fun shareWifiReport()
+    fun addTile(vpn: Boolean)
+    fun addWidget()
 }
 
 fun modeName(m: Mode) = when (m) { Mode.BALANCED -> R.string.m_balanced; Mode.SPEED -> R.string.m_speed; Mode.STABILITY -> R.string.m_stability; Mode.GAMING -> R.string.m_gaming; Mode.SAVER -> R.string.m_saver }
@@ -108,6 +121,8 @@ fun HomeScreen(s: State, a: Actions) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var second by rememberSaveable { mutableStateOf(false) }
     var test by rememberSaveable { mutableStateOf(false) }
+    var vpn by rememberSaveable { mutableStateOf(false) }
+    var wifi by rememberSaveable { mutableStateOf(false) }
     var exit by rememberSaveable { mutableStateOf(false) }
     val up = s.links.filter { it.usable }
     val ips = up.map { it.ip }.filter { it.isNotEmpty() }
@@ -116,11 +131,13 @@ fun HomeScreen(s: State, a: Actions) {
         val (t, sub) = when {
             s.links.none { it.state != LinkState.DOWN } -> stringResource(R.string.st_none) to stringResource(R.string.st_none_sub)
             !s.merging -> stringResource(R.string.st_off) to stringResource(R.string.st_off_sub)
-            up.size < 2 -> stringResource(R.string.st_one) to stringResource(R.string.st_one_sub)
+            up.size < 2 && s.prefs.exit != VPN -> stringResource(R.string.st_one) to stringResource(R.string.st_one_sub)
+            s.prefs.exit == VPN -> stringResource(if (s.status() == Status.PROBLEM) R.string.vpn_bad else if (s.vpn?.state == LinkState.UP) R.string.vpn_on else R.string.vpn_wait) to
+                stringResource(if (s.status() == Status.PROBLEM) R.string.vpn_down_d else if (vpnMerges(s)) R.string.vpn_merges else R.string.vpn_one_line)
             up.any { it.key == s.prefs.exit } -> stringResource(R.string.exit_on, stringResource(kindName(s.prefs.exit))) to stringResource(R.string.exit_pin_d)
             else -> pluralStringResource(R.plurals.lines_up, up.size, "${up.size}") to stringResource(R.string.st_on_sub)
         }
-        val live = s.merging && up.isNotEmpty()
+        val live = s.status() == Status.ON && up.isNotEmpty()
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             Text(stringResource(R.string.app_name), style = T.title, color = C.ink)
             Row(Modifier.weight(1f), Arrangement.End) {
@@ -160,6 +177,7 @@ fun HomeScreen(s: State, a: Actions) {
         if (!s.merging && s.links.none { it.key.startsWith("cellular") }) Text(stringResource(R.string.cell_waits), style = T.small, color = C.mute, modifier = Modifier.padding(horizontal = 6.dp))
 
         ExitCard(s) { exit = true }
+        VpnCard(s) { vpn = true }
         Panel(onClick = { test = true }) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Badge(Icons.Rounded.Speed, C.accent)
@@ -173,8 +191,10 @@ fun HomeScreen(s: State, a: Actions) {
     }
 
     open?.let { k -> s.links.find { it.key == k }?.let { LinkSheet(it, s, a) { open = null } } ?: run { open = null } }
+    if (vpn) Sheet({ vpn = false }) { VpnScreen(s, a) }
+    if (wifi) Sheet({ wifi = false }) { WifiCheckScreen(s, a) }
     if (exit) Sheet({ exit = false }) { ExitChoices(s, a) }
-    if (second) SecondSheet(s, a) { second = false }
+    if (second) SecondSheet(s, a, { second = false; wifi = true }) { second = false }
     if (test) Sheet({ test = false }) { TestBlock(s, "all", R.string.test_all, a) }
 }
 
@@ -294,9 +314,10 @@ private fun SecondCard(s: State, modifier: Modifier, onClick: () -> Unit) = Colu
 }
 
 @Composable
-private fun SecondSheet(s: State, a: Actions, close: () -> Unit) = Sheet(close) {
+private fun SecondSheet(s: State, a: Actions, check: () -> Unit, close: () -> Unit) = Sheet(close) {
     Text(stringResource(R.string.second_title), style = T.title, color = C.ink)
     if (s.second == SecondWifi.UNSUPPORTED) {
+        Action(stringResource(R.string.wc_why), Modifier.fillMaxWidth(), onClick = check)
         val ctx = LocalContext.current
         Panel { Text(stringResource(R.string.second_no), style = T.head, color = C.ink); Spacer(Modifier.height(6.dp)); Text(stringResource(R.string.second_no_sub), style = T.body, color = C.mute) }
         Action(stringResource(R.string.k_wifi), Modifier.fillMaxWidth(), filled = false) { runCatching { ctx.startActivity(android.content.Intent(Settings.ACTION_WIFI_SETTINGS)) } }

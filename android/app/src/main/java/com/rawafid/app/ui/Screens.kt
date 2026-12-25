@@ -84,6 +84,7 @@ import com.rawafid.app.R
 import com.rawafid.app.State
 import com.rawafid.app.ThemeMode
 import com.rawafid.app.WIFI
+import com.rawafid.app.VPN
 import com.rawafid.app.WIFI2
 import com.rawafid.app.eventText
 import com.rawafid.app.kindName
@@ -95,6 +96,7 @@ private val RULES = listOf(
     Triple("auto", R.string.r_auto, R.string.r_auto_d), Triple("ping", R.string.r_ping, R.string.r_ping_d),
     Triple(WIFI, R.string.r_wifi, R.string.r_pin_d), Triple(WIFI2, R.string.r_wifi2, R.string.r_pin_d),
     Triple(CELLULAR, R.string.r_cell, R.string.r_pin_d), Triple(ETHERNET, R.string.r_eth, R.string.r_pin_d),
+    Triple(VPN, R.string.r_vpn, R.string.r_vpn_d),
     Triple("nometered", R.string.r_nometered, R.string.r_nometered_d),
 )
 private fun ruleName(id: String?) = RULES.find { it.first == id }?.second ?: R.string.r_auto
@@ -147,7 +149,7 @@ fun RoutingScreen(s: State, apps: List<AppItem>?, a: Actions) {
             Text(x.label, style = T.title, color = C.ink)
             Panel(pad = false) {
                 val cur = s.prefs.rules[x.pkg] ?: "auto"
-                val shown = RULES.filter { (id) -> id != WIFI2 || cur == WIFI2 || s.links.any { it.key == WIFI2 } }
+                val shown = RULES.filter { (id) -> if (id == VPN) s.vpns.isNotEmpty() else id != WIFI2 || cur == WIFI2 || s.links.any { it.key == WIFI2 } }
                 shown.forEachIndexed { i, (id, name, info) ->
                     if (i > 0) Hair()
                     Row(Modifier.fillMaxWidth().selectable(id == cur, role = Role.RadioButton) {
@@ -272,12 +274,27 @@ fun SettingsScreen(s: State, monthCell: Long, a: Actions) = Column(Modifier.fill
     val ctx = LocalContext.current
     fun open(action: String, app: Boolean = false) { runCatching { ctx.startActivity(Intent(action).apply { if (app) data = Uri.fromParts("package", ctx.packageName, null) }) } }
     var dns by rememberSaveable { mutableStateOf(false) }
+    var vpn by rememberSaveable { mutableStateOf(false) }
+    var wifi by rememberSaveable { mutableStateOf(false) }
     var about by rememberSaveable { mutableStateOf(false) }
     Section(stringResource(R.string.sec_conn))
     Panel(pad = false) {
+        LinkRow(stringResource(R.string.vpn_t), vpnSummary(s)) { vpn = true }
+        Hair()
         LinkRow(stringResource(R.string.dns), dnsName(p.dns)) { dns = true }
         Hair()
+        LinkRow(stringResource(R.string.wc_t), stringResource(R.string.wc_s)) { wifi = true }
+        Hair()
         LinkRow(stringResource(R.string.lock), stringResource(R.string.lock_d)) { open(Settings.ACTION_VPN_SETTINGS) }
+    }
+    Section(stringResource(R.string.sec_quick))
+    Panel {
+        Text(stringResource(R.string.quick_d), style = T.small, color = C.mute, modifier = Modifier.padding(bottom = 10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Action(stringResource(R.string.add_tile), Modifier.weight(1f), filled = false) { a.addTile(false) }
+            Action(stringResource(R.string.add_widget), Modifier.weight(1f), filled = false) { a.addWidget() }
+        }
+        if (s.vpns.isNotEmpty()) Action(stringResource(R.string.add_tile_vpn), Modifier.fillMaxWidth().padding(top = 10.dp), filled = false) { a.addTile(true) }
     }
     Section(stringResource(R.string.sec_run))
     Panel(pad = false) {
@@ -345,5 +362,7 @@ fun SettingsScreen(s: State, monthCell: Long, a: Actions) = Column(Modifier.fill
     Panel(pad = false) { LinkRow(stringResource(R.string.about), stringResource(R.string.version, Fmt.iso(BuildConfig.VERSION_NAME))) { about = true } }
     Spacer(Modifier.height(NAV_SPACE))
     if (dns) Sheet({ dns = false }) { DnsSettings(s, a) }
+    if (vpn) Sheet({ vpn = false }) { VpnScreen(s, a) }
+    if (wifi) Sheet({ wifi = false }) { WifiCheckScreen(s, a) }
     if (about) Sheet({ about = false }) { AboutScreen() }
 }

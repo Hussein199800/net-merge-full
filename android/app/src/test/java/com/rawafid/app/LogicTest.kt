@@ -58,5 +58,31 @@ class LogicTest {
         val l = LinkUi(1, WIFI, "", LinkState.UP)
         assertTrue(l.usable); assertFalse(l.copy(capped = true).usable); assertFalse(l.copy(state = LinkState.DOWN).usable)
     }
+    @Test fun vpnPrefs() {
+        val p = Prefs(exit = VPN, rules = mapOf("a" to VPN, "b" to WIFI), sites = mapOf("x.com" to VPN), vpn = "id1")
+        assertEquals(p, importPrefs(p.toJson().toString())); assertTrue(p.usesVpn())
+        val q = p.withoutVpn()
+        assertFalse(q.usesVpn()); assertEquals("", q.exit); assertEquals(mapOf("b" to WIFI), q.rules); assertEquals("", q.vpn)
+        // سطر جديد داخل كلمة المرور لا يضيف تعليمات إلى الملف
+        assertEquals("client\n<auth-user-pass>\nu\npx\n</auth-user-pass>\n", withLogin("client\n", "u", "p\nx"))
+    }
+    @Test fun status() {
+        val up = LinkUi(1, WIFI, "", LinkState.UP)
+        val v = VpnLive(LinkState.UP, "", "", null, emptyList(), 0.0, 0, "")
+        assertEquals(Status.OFF, State(links = listOf(up)).status())
+        assertEquals(Status.ON, State(true, listOf(up)).status())
+        assertEquals(Status.PROBLEM, State(true, listOf(up.copy(state = LinkState.DOWN))).status())
+        val s = State(true, listOf(up), prefs = Prefs(exit = VPN))
+        assertEquals(Status.ON, s.copy(vpn = v).status()); assertEquals(Status.PROBLEM, s.copy(vpn = v.copy(state = LinkState.DOWN)).status()); assertEquals(Status.PROBLEM, s.copy(vpn = v.copy(err = "auth")).status())
+        assertEquals("rule only", Status.ON, s.copy(prefs = Prefs(), vpn = v.copy(state = LinkState.DOWN)).status())
+    }
+    @Test fun dualWifi() {
+        val no = WifiSupport(false, false, true, true) // Wi-Fi 7 وحده لا يعني شبكتين
+        assertEquals(WifiVerdict.NO, verdict(no, null)); assertEquals(WifiVerdict.OLD, verdict(WifiSupport(null, null, null, null), null))
+        assertEquals(WifiVerdict.APP, verdict(no.copy(app = true), null)); assertEquals(WifiVerdict.SYSTEM, verdict(no.copy(system = true), WifiTrial(5, listOf(5), null)))
+        assertEquals(WifiVerdict.WORKS, verdict(no.copy(app = true), WifiTrial(5, listOf(5, 5), false))); assertEquals(WifiVerdict.SAME_NET, verdict(no, WifiTrial(5, listOf(5, 5), true)))
+        assertEquals(WifiVerdict.APP, verdict(no.copy(app = true), WifiTrial(5, listOf(5, 2), false)))
+        assertEquals(listOf("2.4 GHz", "5 GHz", "6 GHz", "?"), listOf(2437, 5180, 6115, 0).map(::band))
+    }
     @Test fun units() { assertEquals("8.0", Fmt.mbps(1e6)); assertTrue("1.50 GB" in Fmt.bytes(1_500_000_000)) }
 }

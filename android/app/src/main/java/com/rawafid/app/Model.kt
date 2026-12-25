@@ -7,6 +7,7 @@ const val WIFI = "wifi"
 const val WIFI2 = "wifi2"
 const val ETHERNET = "ethernet"
 const val CELLULAR = "cellular"
+const val VPN = "vpn" // خط افتراضي: خادم من إعداد المستخدم
 
 enum class Mode(val id: String) { BALANCED("balanced"), SPEED("speed"), STABILITY("stability"), GAMING("gaming"), SAVER("saver") }
 
@@ -47,6 +48,32 @@ fun grade(l: LinkUi): Grade? = score(l)?.let { if (it >= 85) Grade.EXCELLENT els
 
 /** أفضل خط جودةً، إذا وُجد ما يُقارن به. */
 fun bestLink(ls: List<LinkUi>): LinkUi? = ls.filter { it.usable && it.ping != null }.takeIf { it.size > 1 }?.minWithOrNull(compareBy({ -(score(it) ?: 0) }, { it.ping }))
+
+// ---- VPN ----
+/** إعداد حفظه المستخدم. نصه وأسراره في [Store] مشفرة، ولا تصل إلى الشاشات. */
+data class VpnProfile(val id: String, val name: String, val kind: String, val host: String, val ip: String = "", val country: String = "")
+data class VpnLive(val state: LinkState, val ip: String, val country: String, val ping: Double?, val via: List<String>, val rate: Double, val since: Long, val err: String, val bytes: Long = 0)
+data class VpnTest(val ip: String, val country: String, val ping: Double)
+
+/** قيم من ملف أو رابط لم يؤكدها المستخدم بعد. */
+data class VpnDraft(val text: String, val name: String)
+
+fun Prefs.usesVpn() = exit == VPN || rules.containsValue(VPN) || sites.containsValue(VPN)
+fun Prefs.withoutVpn() = copy(exit = if (exit == VPN) "" else exit, rules = rules.filterValues { it != VPN }, sites = sites.filterValues { it != VPN }, vpn = "")
+
+/** اسم مستخدم وكلمة مرور داخل ملف OpenVPN نفسه، كما تسمح صيغته. */
+fun withLogin(conf: String, user: String, pass: String): String {
+    fun one(s: String) = s.replace("\r", "").replace("\n", "")
+    return conf.trimEnd() + "\n<auth-user-pass>\n${one(user)}\n${one(pass)}\n</auth-user-pass>\n"
+}
+
+enum class Status(val label: Int) { OFF(R.string.t_off), ON(R.string.t_on), PROBLEM(R.string.t_problem) }
+fun State.status() = when {
+    !merging -> Status.OFF
+    links.none { it.usable } && links.none { it.state == LinkState.CHECKING } -> Status.PROBLEM
+    prefs.exit == VPN && vpn != null && (vpn.state == LinkState.DOWN || vpn.err.isNotEmpty()) -> Status.PROBLEM
+    else -> Status.ON
+}
 
 // ---- DNS ----
 data class Dns(val servers: List<String>, val doh: String) {
@@ -93,18 +120,19 @@ data class Prefs(
     val dnsEncrypted: Boolean = true,
     val lowPower: Boolean = false,
     val black: Boolean = false, // خلفية سوداء تماماً في السمة الداكنة
+    val vpn: String = "", // معرّف إعداد VPN المختار
 )
 
 fun Prefs.toJson(): JSONObject = JSONObject()
     .put("mode", mode.id).put("rules", JSONObject(rules)).put("exit", exit).put("strict", strict).put("sites", JSONObject(sites)).put("excluded", JSONArray(excluded)).put("backup", JSONArray(backup))
     .put("cap", cellCapGb).put("theme", theme.name).put("accent", accent).put("lang", lang).put("boot", startOnBoot).put("notify", notifyChanges)
-    .put("dns", dns).put("dnsEnc", dnsEncrypted).put("low", lowPower).put("black", black)
+    .put("dns", dns).put("dnsEnc", dnsEncrypted).put("low", lowPower).put("black", black).put("vpn", vpn)
 
 /** يقبل ملف إعدادات صدّره التطبيق فقط، ويتجاهل القيم غير المعروفة. */
 fun importPrefs(text: String): Prefs? = runCatching {
     val o = JSONObject(text)
     if (!o.has("mode") || !o.has("rules")) return null
-    val lines = setOf(WIFI, WIFI2, CELLULAR, ETHERNET)
+    val lines = setOf(WIFI, WIFI2, CELLULAR, ETHERNET, VPN)
     val p = prefsFrom(o)
     p.copy(rules = p.rules.filterValues { it in lines || it == "ping" || it == "nometered" }, exit = p.exit.takeIf { it in lines } ?: "",
         sites = p.sites.filter { (d, k) -> siteOf(d) == d && (k in lines || k == "ping" || k == "auto") }, cellCapGb = p.cellCapGb.coerceIn(0, 10_000),
@@ -122,7 +150,7 @@ fun prefsFrom(o: JSONObject): Prefs {
         map("rules"), o.optString("exit"), o.optBoolean("strict"), map("sites"), set("excluded"), set("backup"),
         o.optInt("cap"), ThemeMode.entries.find { it.name == o.optString("theme") } ?: ThemeMode.DARK,
         o.optInt("accent"), o.optString("lang"), o.optBoolean("boot"), o.optBoolean("notify", true),
-        o.optString("dns"), o.optBoolean("dnsEnc", true), o.optBoolean("low"), o.optBoolean("black"),
+        o.optString("dns"), o.optBoolean("dnsEnc", true), o.optBoolean("low"), o.optBoolean("black"), o.optString("vpn"),
     )
 }
 

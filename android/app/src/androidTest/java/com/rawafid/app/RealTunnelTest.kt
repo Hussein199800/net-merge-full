@@ -52,6 +52,83 @@ class RealTunnelTest {
 
     @After fun restore() { sh("svc wifi enable"); sh("svc data enable") }
 
+    private fun arg(k: String) = InstrumentationRegistry.getArguments().getString(k)?.let { String(android.util.Base64.decode(it, android.util.Base64.DEFAULT)) }
+    private fun add(conf: String, name: String): String {
+        val id = core.addVpn(conf, name)
+        wait("vpn test $name", 60) { core.state.value.vpnTests[id] != null }
+        step("vpn test $name: ${core.state.value.vpnTests[id]}")
+        return id
+    }
+
+    /** خادما WireGuard وShadowsocks حقيقيان على الجهاز المضيف، يصلهما المحاكي من خطيه. */
+    private fun vpn() {
+        val wg = arg("wg"); val ss = arg("ss")
+        if (wg == null || ss == null) { step("vpn skipped: no servers"); return }
+        assertEquals("kind", runCatching { core.checkVpn("vless://a@b:1") }.exceptionOrNull()?.message)
+        val a = add(wg, "WG")
+        core.state.value.vpnTests[a]!!.getOrThrow()
+        core.edit { it.copy(exit = VPN) }
+        wait("vpn up", 30) { core.state.value.vpn?.state == LinkState.UP }
+        val b0 = core.state.value.vpn!!.bytes
+        repeat(3) { assertEquals(lastError, 1_000_000L, get()) }
+        Thread.sleep(1500)
+        val moved = core.state.value.vpn!!.bytes - b0
+        assertTrue("through vpn: $moved", moved > 3_000_000)
+        assertEquals(Status.ON, core.state.value.status())
+
+        // خادم لا يجيب: لا شيء يخرج بالعنوان الحقيقي، والحالة «مشكلة»
+        val dead = add(wg.replace(Regex(":\\d+\\s*$"), ":9\n"), "dead")
+        assertEquals("handshake", core.state.value.vpnTests[dead]!!.exceptionOrNull()?.message)
+        assertEquals("must not leak", 0L, get(1000))
+        wait("problem shown", 60) { core.state.value.status() == Status.PROBLEM }
+        shot("vpn-dead")
+        core.removeVpn(dead)
+        wait("back on WG", 40) { get() == 1_000_000L }
+
+        // Shadowsocks: الدمج وVPN معاً، فتمر التنزيلات من الخطين وبعنوان الخادم
+        core.state.value.vpnTests[add(ss, "SS")]!!.getOrThrow()
+        wait("ss up", 30) { core.state.value.vpn?.state == LinkState.UP }
+        val w = rx(WIFI); val c = rx(CELLULAR); val v = core.state.value.vpn!!.bytes
+        val sizes = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        List(8) { kotlin.concurrent.thread { sizes += get(3_000_000, 600_000) } }.forEach { it.join() }
+        assertEquals(lastError, List(8) { 3_000_000L }, sizes.toList())
+        val dw = rx(WIFI) - w; val dc = rx(CELLULAR) - c; val dv = core.state.value.vpn!!.bytes - v
+        step("vpn wg=$moved; ss wifi=$dw cell=$dc vpn=$dv")
+        assertTrue("merged through vpn: wifi=$dw cell=$dc vpn=$dv", dw > 3_000_000 && dc > 3_000_000 && dv > 24_000_000)
+        shot("vpn-ss")
+
+        // البلاطة الثانية: العودة إلى الدمج العادي ثم إلى VPN
+        val tile = "com.rawafid.app/.VpnTile"
+        sh("cmd statusbar add-tile $tile"); Thread.sleep(2000)
+        sh("cmd statusbar click-tile $tile")
+        wait("vpn tile off") { core.state.value.prefs.exit.isEmpty() }
+        wait("normal again", 20) { get() == 1_000_000L }
+        sh("cmd statusbar click-tile $tile")
+        wait("vpn tile on") { core.state.value.prefs.exit == VPN }
+        sh("cmd statusbar remove-tile $tile"); sh("cmd statusbar collapse")
+        // المحفوظ على القرص لا يحوي المفتاح
+        val disk = java.io.File(app.dataDir, "shared_prefs").listFiles()!!.joinToString { it.readText() }
+        assertTrue("key in the clear", Regex("PrivateKey = (\\S+)").find(wg)!!.groupValues[1] !in disk && ss.trim() !in disk && "PrivateKey" !in disk)
+        core.state.value.vpns.forEach { core.removeVpn(it.id) }
+        wait("vpn removed") { core.state.value.prefs.exit.isEmpty() && core.state.value.vpns.isEmpty() }
+        step("vpn ok")
+    }
+
+    /** الويدجت كما يرسمها النظام، وزرها يوقف ويشغّل، والضغط المتكرر لا يعكس. */
+    private fun widget() {
+        fun press(times: Int) = ins.runOnMainSync {
+            val v = MergeWidget.views(app).apply(app, android.widget.FrameLayout(app))
+            repeat(times) { v.findViewById<android.view.View>(R.id.w_power).performClick() }
+        }
+        press(3)
+        wait("widget stops") { !core.state.value.merging }
+        Thread.sleep(2000)
+        assertTrue(!core.state.value.merging)
+        press(1)
+        wait("widget starts", 60) { core.state.value.merging && link(WIFI)?.usable == true && link(CELLULAR)?.usable == true }
+        step("widget ok; ${core.run { checkWifi(false); wifiReport() }}")
+    }
+
     @Test fun mergeForReal() {
         sh("appops set ${app.packageName} ACTIVATE_VPN allow")
         if (android.os.Build.VERSION.SDK_INT >= 33) sh("pm grant ${app.packageName} android.permission.POST_NOTIFICATIONS")
@@ -189,6 +266,9 @@ class RealTunnelTest {
         wait("tile starts") { core.state.value.merging && link(WIFI)?.usable == true && link(CELLULAR)?.usable == true }
         sh("cmd statusbar remove-tile $tile"); sh("cmd statusbar collapse")
         step("tile ok")
+
+        vpn()
+        widget()
 
         core.speedTest("all")
         wait("speed test", 60) { core.state.value.tests["all"] != null }

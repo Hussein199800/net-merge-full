@@ -87,6 +87,20 @@ class Store(ctx: Context) {
             e.apply()
         }
 
+    // ---- إعدادات VPN: النص كاملاً مشفر، ففيه المفتاح وكلمة المرور ----
+    class SavedVpn(val profile: VpnProfile, val conf: String)
+
+    var vpns: List<SavedVpn>
+        get() = runCatching {
+            val a = JSONArray(decrypt(sp.getString("vpns", null) ?: return emptyList()))
+            (0 until a.length()).map { a.getJSONObject(it).run { SavedVpn(VpnProfile(getString("id"), getString("n"), getString("k"), getString("h"), optString("ip"), optString("cc")), getString("c")) } }
+        }.getOrDefault(emptyList())
+        set(v) {
+            val e = sp.edit()
+            if (v.isEmpty()) e.remove("vpns") else e.putString("vpns", encrypt(JSONArray(v.map { it.profile.run { JSONObject().put("id", id).put("n", name).put("k", kind).put("h", host).put("ip", ip).put("cc", country).put("c", it.conf) } }).toString()))
+            e.apply()
+        }
+
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey("wifi", null) as? SecretKey)?.let { return it }

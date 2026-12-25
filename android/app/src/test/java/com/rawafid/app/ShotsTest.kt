@@ -51,6 +51,16 @@ class ShotsTest {
         override fun importPrefs() {}
         override fun connectSecond(ssid: String, pass: String?, wpa3: Boolean) {}
         override fun disconnectSecond() {}
+        override fun pickVpnFile() {}
+        override fun draftVpn(text: String?) {}
+        override fun checkVpn(text: String) = runCatching { if ("remote" !in text) error("kind"); org.json.JSONObject().put("kind", "openvpn").put("host", "vpn.example.net").put("name", "").put("auth", true) }
+        override fun addVpn(text: String, name: String) {}
+        override fun removeVpn(id: String) {}
+        override fun testVpn(id: String) {}
+        override fun checkWifi(live: Boolean) {}
+        override fun shareWifiReport() {}
+        override fun addTile(vpn: Boolean) {}
+        override fun addWidget() {}
     }
     private val links = listOf(
         LinkUi(1, WIFI, "Wi-Fi 5 GHz", LinkState.UP, rxRate = 7.8e6, txRate = 1.1e6, ping = 18.4, jitter = 2.1, ip = "203.0.113.7"),
@@ -91,5 +101,24 @@ class ShotsTest {
     @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1150dp-xhdpi") fun about() = shot("about", true, ltr = false) { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { com.rawafid.app.ui.AboutScreen() } }
     @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1150dp-xhdpi") fun aboutLight() = shot("aboutLight", false, ltr = false) { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { com.rawafid.app.ui.AboutScreen() } }
     @Test @Config(qualifiers = "en-ldltr-w360dp-h1150dp-xhdpi") fun aboutEn() = shot("aboutEn", true, ltr = true) { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { com.rawafid.app.ui.AboutScreen() } }
+    private val vpns = listOf(VpnProfile("1", "هولندا", "wireguard", "192.0.2.10", "192.0.2.10", "NL"), VpnProfile("2", "مفتاح البوت", "shadowsocks", "192.0.2.20", "192.0.2.20", "DE"))
+    private val viaVpn = on.copy(vpns = vpns, prefs = on.prefs.copy(exit = VPN, vpn = "2"), vpn = VpnLive(LinkState.UP, "192.0.2.20", "DE", 58.0, listOf(WIFI, CELLULAR), 2e6, 1_766_000_000, "", 48_000_000),
+        vpnTests = mapOf("1" to Result.failure(Exception("handshake")), "2" to Result.success(VpnTest("192.0.2.20", "DE", 58.0))))
+    @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1700dp-xhdpi") fun vpn() = shot("vpn", true) { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { com.rawafid.app.ui.VpnScreen(viaVpn, act) } }
+    @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1000dp-xhdpi") fun vpnEmpty() = shot("vpn-empty") { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { com.rawafid.app.ui.VpnScreen(on, act) } }
+    @Test fun vpnAdd() = shot("vpn-add", true) { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { com.rawafid.app.ui.VpnAdd(VpnDraft("client\nremote vpn.example.net 1194", "bot"), act) } }
+    @Test fun vpnBad() = shot("vpn-bad", true) { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { com.rawafid.app.ui.VpnAdd(VpnDraft("vless://abc", ""), act) } }
+    @Test fun homeVpn() = shot("home-vpn", true) { Root(viaVpn, apps, 0, act) }
+    @Test fun homeVpnDown() = shot("home-vpn-down", true) { Root(viaVpn.copy(vpn = viaVpn.vpn!!.copy(state = LinkState.DOWN)), apps, 0, act) }
+    @Test @Config(qualifiers = "ar-ldrtl-w411dp-h1000dp-xhdpi") fun wifiNo() = shot("wifi-no", true) { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { com.rawafid.app.ui.WifiCheckScreen(on.copy(wifi = WifiSupport(false, false, true, true, listOf(WifiNow(5180, "192.0.2.1", true, false, 2)))), act) } }
+    @Test @Config(qualifiers = "en-ldltr-w360dp-h1100dp-xhdpi") fun wifiYes() = shot("wifi-yes", ltr = true) { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { com.rawafid.app.ui.WifiCheckScreen(on.copy(wifi = WifiSupport(true, false, true, true, listOf(WifiNow(5180, "192.0.2.1", true, false, 0), WifiNow(2437, "192.0.2.65", false, true, 0))), wifiTrial = WifiTrial(5, listOf(5, 5), false)), act) } }
+    private fun widget(name: String, s: State) {
+        lateinit var v: android.view.View
+        shot(name) { Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF5B7A9D)).padding(16.dp)) { androidx.compose.ui.viewinterop.AndroidView({ c -> MergeWidget.views(c, s).apply(c, android.widget.FrameLayout(c)).also { v = it } }, Modifier.padding(4.dp)) } }
+        assertEquals(rule.activity.localized(s.prefs.lang).getString(s.status().label), v.findViewById<android.widget.TextView>(R.id.w_state).text.toString())
+        assertEquals(if (s.vpns.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE, v.findViewById<android.view.View>(R.id.w_vpn).visibility)
+    }
+    @Test @Config(qualifiers = "ar-ldrtl-w320dp-h110dp-xhdpi") fun widgetOn() = widget("widget-on", viaVpn)
+    @Test @Config(qualifiers = "ar-ldrtl-w320dp-h110dp-xhdpi") fun widgetOff() = widget("widget-off", State())
     @Test fun details() = shot("details") { Column(Modifier.fillMaxSize().background(C.bg).padding(16.dp), Arrangement.spacedBy(12.dp)) { LinkDetails(links[0], on.copy(tests = mapOf(WIFI to Result.success(SpeedResult(88e6, 21e6, 91_000_000, 18.0, 96.0)))), act) } }
 }

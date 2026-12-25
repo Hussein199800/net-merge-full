@@ -29,6 +29,7 @@ fun eventText(kind: String) = when (kind) {
 }
 
 fun kindName(key: String) = when {
+    key == VPN -> R.string.k_vpn
     key.startsWith(CELLULAR) -> R.string.k_cell
     key == WIFI2 -> R.string.k_wifi2
     key.startsWith(WIFI) -> R.string.k_wifi

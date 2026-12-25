@@ -64,7 +64,7 @@ class MergeService : VpnService() {
         updates?.cancel()
         updates = scope.launch {
             var shown = ""
-            c.state.map { s -> s.links.map { it.key to it.usable } to s.prefs.lang }.distinctUntilChanged().collectLatest {
+            c.state.map { s -> Triple(s.links.map { it.key to it.usable }, s.prefs.lang, statusLine(this@MergeService, s)) }.distinctUntilChanged().collectLatest {
                 shown = ""
                 while (true) {
                     val key = lines().toString()
@@ -73,7 +73,6 @@ class MergeService : VpnService() {
                 }
             }
         }
-        MergeTile.refresh(this)
         return true
     }
 
@@ -96,7 +95,6 @@ class MergeService : VpnService() {
         stopService(Intent(this, Keeper::class.java))
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
-        MergeTile.refresh(this)
     }
 
     /** المستخدم شغّل VPN آخر أو سحب الإذن. */
@@ -119,7 +117,7 @@ class MergeService : VpnService() {
         val title = if (on.isEmpty()) ctx.getString(R.string.st_none) else "${Fmt.rate(rx + tx)} · " + ctx.resources.getQuantityString(R.plurals.lines_on, on.size, "${on.size}")
         return listOf(title, "↓ ${Fmt.rate(rx)}   ↑ ${Fmt.rate(tx)}") + l.map { x ->
             "${ctx.getString(kindName(x.key))}: " + if (x.usable) listOfNotNull(Fmt.rate(x.rxRate + x.txRate), grade(x)?.let { ctx.getString(gradeName(it)) }).joinToString(" · ") else ctx.getString(stateName(x))
-        }
+        } + listOfNotNull(core.state.value.vpn?.let { v -> "VPN: " + ctx.getString(if (v.state == LinkState.UP) R.string.s_up else R.string.vpn_wait) + if (v.country.isEmpty()) "" else " · ${v.country}" })
     }
 
     private fun notification(): Notification {
@@ -134,7 +132,7 @@ class MergeService : VpnService() {
         if (!core.state.value.prefs.notifyChanges || e.kind == "up" || e.kind == "recovered") return
         nm().notify(e.key.hashCode(), Notification.Builder(this, "change").setSmallIcon(R.drawable.ic_stat).setContentIntent(open()).setAutoCancel(true)
             .setContentTitle(ctx.getString(eventText(e.kind), e.name.ifEmpty { ctx.getString(kindName(e.key)) }))
-            .setContentText(ctx.getString(if (core.state.value.links.any { it.usable && it.key != e.key }) R.string.others_continue else R.string.no_other_line)).build())
+            .setContentText(ctx.getString(if (e.key == VPN) R.string.vpn_down_d else if (core.state.value.links.any { it.usable && it.key != e.key }) R.string.others_continue else R.string.no_other_line)).build())
     }
 }
 
@@ -162,21 +160,58 @@ class Keeper : android.app.Service() {
     override fun onStartCommand(i: Intent?, flags: Int, id: Int) = START_STICKY
 }
 
-class MergeTile : TileService() {
-    companion object { fun refresh(c: Context) = requestListeningState(c, android.content.ComponentName(c, MergeTile::class.java)) }
+/** بلاطة في لوحة الإعدادات السريعة، تتبع حالة المحرك ما دامت اللوحة مفتوحة. */
+abstract class LiveTile : TileService() {
+    private var job: kotlinx.coroutines.Job? = null
+    protected abstract fun show(t: Tile, s: State, c: Context)
 
     override fun onStartListening() {
-        qsTile?.apply { state = if (core.state.value.merging) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE; label = localized(core.state.value.prefs.lang).getString(R.string.tile); updateTile() }
-    }
-    override fun onClick() {
-        if (core.state.value.merging) core.stop(this)
-        else if (VpnService.prepare(this) == null) core.start(this)
-        else {
-            val i = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(PendingIntent.getActivity(this, 2, i, PendingIntent.FLAG_IMMUTABLE))
-            else @Suppress("DEPRECATION", "StartActivityAndCollapseDeprecated") startActivityAndCollapse(i)
+        job?.cancel()
+        job = CoroutineScope(Dispatchers.Main.immediate).launch {
+            core.state.map { s -> Triple(s.status(), statusLine(this@LiveTile, s), s.prefs) to s.vpns }.distinctUntilChanged().collectLatest {
+                qsTile?.apply { val s = core.state.value; show(this, s, localized(s.prefs.lang)); updateTile() }
+            }
         }
     }
+    override fun onStopListening() { job?.cancel(); job = null }
+
+    protected fun openApp() {
+        val i = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(PendingIntent.getActivity(this, 2, i, PendingIntent.FLAG_IMMUTABLE))
+        else @Suppress("DEPRECATION", "StartActivityAndCollapseDeprecated") startActivityAndCollapse(i)
+    }
+}
+
+/** تشغيل الدمج وإيقافه. ثلاث حالات: يعمل، متوقف، مشكلة. */
+class MergeTile : LiveTile() {
+    companion object {
+        fun refresh(c: Context) = listOf(MergeTile::class.java, VpnTile::class.java).forEach { runCatching { requestListeningState(c, android.content.ComponentName(c, it)) } }
+    }
+    override fun show(t: Tile, s: State, c: Context) {
+        val st = s.status()
+        t.state = if (st == Status.OFF) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
+        t.icon = android.graphics.drawable.Icon.createWithResource(this, if (st == Status.PROBLEM) R.drawable.ic_warn else R.drawable.ic_stat)
+        t.label = c.getString(R.string.tile)
+        t.subtitle = if (st == Status.OFF) c.getString(st.label) else if (st == Status.PROBLEM) "${c.getString(st.label)}: ${statusLine(c, s)}" else statusLine(c, s)
+        t.contentDescription = "${t.label}، ${c.getString(st.label)}"
+    }
+    override fun onClick() { if (!core.toggle(this)) openApp() }
+}
+
+/** تبديل الوضع: دمج عادي أو كل شيء عبر VPN. معطلة حتى يضيف المستخدم إعداداً. */
+class VpnTile : LiveTile() {
+    override fun show(t: Tile, s: State, c: Context) {
+        val on = s.prefs.exit == VPN
+        t.state = if (s.vpns.isEmpty()) Tile.STATE_UNAVAILABLE else if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        t.label = c.getString(R.string.tile_vpn)
+        t.subtitle = when {
+            s.vpns.isEmpty() -> c.getString(R.string.vpn_none)
+            !on -> c.getString(R.string.vpn_mode_off)
+            !s.merging -> c.getString(R.string.vpn_ready)
+            else -> s.vpn?.takeIf { it.state == LinkState.UP }?.let { v -> v.country.ifEmpty { c.getString(R.string.t_on) } } ?: c.getString(R.string.vpn_wait)
+        }
+    }
+    override fun onClick() = core.toggleVpn()
 }
 
 class BootReceiver : BroadcastReceiver() {

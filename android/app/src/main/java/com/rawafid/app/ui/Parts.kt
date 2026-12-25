@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -82,7 +83,7 @@ fun Chip(text: String, on: Boolean, icon: ImageVector? = null, tint: Color = C.a
 @Composable
 fun Hair() = HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = C.line)
 
-fun linkIcon(key: String): ImageVector = when { key.startsWith(CELLULAR) -> Icons.Rounded.SignalCellularAlt; key.startsWith(WIFI) -> Icons.Rounded.Wifi; else -> Icons.Rounded.Cable }
+fun linkIcon(key: String): ImageVector = when { key == com.rawafid.app.VPN -> Icons.Rounded.VpnKey; key.startsWith(CELLULAR) -> Icons.Rounded.SignalCellularAlt; key.startsWith(WIFI) -> Icons.Rounded.Wifi; else -> Icons.Rounded.Cable }
 
 @Composable
 fun Badge(icon: ImageVector, tint: Color, size: Int = 44) = Box(Modifier.size(size.dp).clip(RoundedCornerShape((size * .3f).dp)).background(tint.copy(alpha = .16f)), Alignment.Center) {

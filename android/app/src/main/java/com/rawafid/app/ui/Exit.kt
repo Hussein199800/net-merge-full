@@ -27,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.rawafid.app.CELLULAR
+import com.rawafid.app.VPN
 import com.rawafid.app.ETHERNET
 import com.rawafid.app.Fmt
 import com.rawafid.app.R
@@ -37,10 +38,11 @@ import com.rawafid.app.kindName
 import com.rawafid.app.siteOf
 
 /** الخطوط التي يمكن اختيارها: المتصلة، والأساسية، والمختارة سابقاً. */
-private fun choices(s: State, keep: String) = (listOf(WIFI, CELLULAR) + s.links.map { it.key } + listOf(keep, ETHERNET)).filter { it.isNotEmpty() }.distinct()
+private fun choices(s: State, keep: String) = (listOf(WIFI, CELLULAR) + s.links.map { it.key } + listOf(keep, ETHERNET) + if (s.vpns.isEmpty()) emptyList() else listOf(VPN)).filter { it.isNotEmpty() }.distinct()
 
 @Composable
 private fun address(s: State, key: String): String {
+    if (key == VPN) return s.vpn?.takeIf { it.state == com.rawafid.app.LinkState.UP }?.let { v -> Fmt.iso(v.ip + if (v.country.isEmpty()) "" else "  ${v.country}") } ?: stringResource(if (s.merging) R.string.vpn_wait else R.string.vpn_ready)
     val l = s.links.find { it.key == key } ?: return stringResource(R.string.exit_off)
     return if (l.ip.isEmpty()) stringResource(R.string.exit_unknown) else Fmt.iso(l.ip + if (l.country.isEmpty()) "" else "  ${l.country}")
 }
@@ -70,9 +72,9 @@ fun ExitChoices(s: State, a: Actions) {
             Choice(stringResource(kindName(k)), address(s, k), p.exit == k) { a.edit { it.copy(exit = k, excluded = it.excluded - k) } }
         }
     }
-    if (p.exit.isNotEmpty()) Text(stringResource(R.string.exit_pin_d), style = T.small, color = C.mute, modifier = Modifier.padding(horizontal = 6.dp))
+    if (p.exit.isNotEmpty()) Text(stringResource(if (p.exit == VPN) R.string.vpn_strict else R.string.exit_pin_d), style = T.small, color = C.mute, modifier = Modifier.padding(horizontal = 6.dp))
 
-    if (p.exit.isNotEmpty()) StrictSwitch(s, a)
+    if (p.exit.isNotEmpty() && p.exit != VPN) StrictSwitch(s, a)
 }
 
 @Composable
@@ -111,5 +113,5 @@ fun SitesPanel(s: State, a: Actions) {
             }
         }
     }
-    if (p.sites.isNotEmpty() && p.exit.isEmpty()) StrictSwitch(s, a)
+    if (p.sites.values.any { it != "auto" && it != "ping" && it != VPN } && p.exit.isEmpty()) StrictSwitch(s, a)
 }

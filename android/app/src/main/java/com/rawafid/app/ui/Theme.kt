@@ -32,7 +32,7 @@ data class Palette(
     val bg: Color, val top: Color, val card: Color, val edge: Color, val sheet: Color, val soft: Color, val ink: Color, val mute: Color, val line: Color, val accent: Color, val onAccent: Color,
     val wifi: Color, val wifi2: Color, val eth: Color, val cell: Color, val warn: Color, val bad: Color, val good: Color,
 ) {
-    fun of(key: String) = when { key.startsWith(CELLULAR) -> cell; key == WIFI2 -> wifi2; key.startsWith(WIFI) -> wifi; else -> eth }
+    fun of(key: String) = when { key == com.rawafid.app.VPN -> accent; key.startsWith(CELLULAR) -> cell; key == WIFI2 -> wifi2; key.startsWith(WIFI) -> wifi; else -> eth }
 }
 
 /** لون التمييز: (فاتح، داكن). */

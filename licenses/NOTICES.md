@@ -6,3 +6,5 @@
 - **gVisor** — The gVisor Authors. Apache License 2.0.
 - **Go, golang.org/x/***  — The Go Authors. BSD 3-Clause.
 - **AndroidX, Jetpack Compose, Kotlin** — Apache License 2.0.
+- **wireguard-go** — Copyright (C) 2017-2026 WireGuard LLC. MIT License.
+- OpenVPN and Shadowsocks: written for this project from their public protocol descriptions; no code from those projects is included.

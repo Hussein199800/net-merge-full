@@ -1,5 +1,6 @@
 package com.rawafid.app
 
+import android.content.Intent
 import android.Manifest
 import android.content.Context
 import android.content.pm.ApplicationInfo
@@ -91,6 +92,7 @@ class MainActivity : ComponentActivity(), Actions {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         enableEdgeToEdge()
+        if (b == null) take(intent)
         setContent {
             val s by core.state.collectAsStateWithLifecycle()
             LaunchedEffect(s.prefs.lang) { if (s.prefs.lang != shownLang) recreate() }
@@ -122,6 +124,46 @@ class MainActivity : ComponentActivity(), Actions {
     override fun testDns() = core.testDns()
     override fun connectSecond(ssid: String, pass: String?, wpa3: Boolean) = core.connectSecond(ssid, pass, wpa3)
     override fun disconnectSecond() = core.disconnectSecond()
+
+    // ---- VPN ----
+    private val vpnFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) readVpn(u) }
+    override fun pickVpnFile() = vpnFile.launch(arrayOf("*/*"))
+    private fun readVpn(u: android.net.Uri) {
+        val name = runCatching { contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull() ?: ""
+        runCatching { contentResolver.openInputStream(u)!!.use { String(it.readNBytesCompat(1 shl 18)) } }
+            .onSuccess { core.draftVpn(it, name.substringBeforeLast('.')) }.onFailure { done(false, 0, R.string.vpn_e_read) }
+    }
+    override fun draftVpn(text: String?) = core.draftVpn(text)
+    override fun checkVpn(text: String) = runCatching { core.checkVpn(text) }
+    override fun addVpn(text: String, name: String) { runCatching { core.addVpn(text, name) } }
+    override fun removeVpn(id: String) = core.removeVpn(id)
+    override fun testVpn(id: String) = core.testVpn(id)
+
+    override fun checkWifi(live: Boolean) = core.checkWifi(live)
+    override fun shareWifiReport() {
+        runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, core.wifiReport()), null)) }
+    }
+
+    override fun addTile(vpn: Boolean) {
+        if (Build.VERSION.SDK_INT < 33) { Toast.makeText(this, getString(R.string.tile_how), Toast.LENGTH_LONG).show(); return }
+        getSystemService(android.app.StatusBarManager::class.java)?.requestAddTileService(android.content.ComponentName(this, if (vpn) VpnTile::class.java else MergeTile::class.java),
+            getString(if (vpn) R.string.tile_vpn else R.string.tile), android.graphics.drawable.Icon.createWithResource(this, if (vpn) R.drawable.ic_vpn else R.drawable.ic_stat), mainExecutor) { r ->
+            if (r == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) Toast.makeText(this, getString(R.string.tile_there), Toast.LENGTH_LONG).show()
+        }
+    }
+    override fun addWidget() {
+        val m = getSystemService(android.appwidget.AppWidgetManager::class.java)
+        if (m?.isRequestPinAppWidgetSupported != true || !m.requestPinAppWidget(android.content.ComponentName(this, MergeWidget::class.java), null, null)) Toast.makeText(this, getString(R.string.widget_how), Toast.LENGTH_LONG).show()
+    }
+
+    /** رابط ss:// أو ملف ‎.ovpn فُتح بالتطبيق: نعرضه للتأكيد ولا نضيفه وحدنا. */
+    private fun take(i: Intent?) {
+        val u = i?.data ?: return
+        if (i.action != Intent.ACTION_VIEW) return
+        i.data = null
+        if (u.scheme.equals("ss", true)) core.draftVpn(u.toString()) else if (u.scheme == "content") readVpn(u)
+    }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); take(intent) }
 }
 
 @Composable
@@ -135,6 +177,7 @@ fun Root(s: State, apps: List<AppItem>?, monthCell: Long, a: Actions, start: Int
                 when (t) { 0 -> HomeScreen(s, a); 1 -> RoutingScreen(s, apps, a); 2 -> StatsScreen(s, monthCell); else -> SettingsScreen(s, monthCell, a) }
             }
         }
+        if (s.vpnDraft != null) com.rawafid.app.ui.Sheet({ a.draftVpn(null) }) { com.rawafid.app.ui.VpnAdd(s.vpnDraft, a) }
         // شريط عائم؛ يخفت المحتوى تحته كي تبقى أسماؤه مقروءة
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, c.bg.copy(alpha = .92f), c.bg))).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp), Alignment.Center) {
             Row(Modifier.widthIn(max = 460.dp).fillMaxWidth().glass(30).padding(5.dp)) {

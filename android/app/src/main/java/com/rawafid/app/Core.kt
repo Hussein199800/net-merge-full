@@ -22,6 +22,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,6 +61,13 @@ data class State(
     val dnsTesting: Boolean = false,
     val testing: String? = null, // مفتاح الخط قيد القياس أو "all"
     val tests: Map<String, Result<SpeedResult>> = emptyMap(),
+    val vpns: List<VpnProfile> = emptyList(),
+    val vpn: VpnLive? = null, // النفق العامل الآن
+    val vpnTests: Map<String, Result<VpnTest>?> = emptyMap(), // null = جارٍ
+    val vpnDraft: VpnDraft? = null,
+    val wifi: WifiSupport? = null,
+    val wifiTrial: WifiTrial? = null,
+    val wifiTrying: Boolean = false,
 )
 
 /** يصل المحرك بالنظام والواجهة. كل التغييرات على خيط واحد. */
@@ -68,7 +77,7 @@ class Core(private val app: App) {
     private val scope = CoroutineScope(SupervisorJob() + one)
     internal val store = Store(app)
     private val power = app.getSystemService(PowerManager::class.java)
-    private val _state = MutableStateFlow(State(prefs = store.loadPrefs(), events = store.events, usage = copyUsage()))
+    private val _state = MutableStateFlow(State(prefs = store.loadPrefs(), vpns = store.vpns.map { it.profile }, events = store.events, usage = copyUsage()))
     val state: StateFlow<State> = _state
 
     private var nets: List<Net> = emptyList()
@@ -105,6 +114,10 @@ class Core(private val app: App) {
             it.copy(second = if (networks.canSecondWifi) SecondWifi.IDLE else SecondWifi.UNSUPPORTED, secondSsid = store.secondWifi?.ssid ?: "", systemDual = networks.systemDualWifi)
         }
         scope.launch { pushConfig() }
+        // البلاطات والويدجت تتبع حالة المحرك نفسها، من أي مكان تغيرت
+        scope.launch {
+            _state.map { s -> listOf(s.status(), statusLine(app, s), s.prefs.exit == VPN, s.prefs.lang, s.vpns.isEmpty()) }.distinctUntilChanged().collect { MergeTile.refresh(app); MergeWidget.refresh(app) }
+        }
         // قواعد التطبيقات بمعرّف النظام، ويتغير عند إعادة تثبيت التطبيق
         app.registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) { scope.launch { pushConfig() } }
@@ -147,7 +160,8 @@ class Core(private val app: App) {
         val rules = JSONObject()
         p.rules.forEach { (pkg, r) -> runCatching { rules.put(app.packageManager.getPackageUid(pkg, 0).toString(), r) } }
         runCatching { engine.setConfig(JSONObject().put("mode", p.mode.id).put("rules", rules).put("exit", p.exit).put("strict", p.strict).put("sites", JSONObject(p.sites))
-            .put("lowPower", p.lowPower).put("dns", p.dnsServer()?.json(p.dnsEncrypted) ?: JSONObject()).toString()) }.onFailure { Log.e("rawafid", "config", it) }
+            .put("lowPower", p.lowPower)
+            .put("vpn", if (_state.value.merging && p.usesVpn()) store.vpns.run { find { it.profile.id == p.vpn } ?: firstOrNull() }?.conf ?: "" else "").put("dns", p.dnsServer()?.json(p.dnsEncrypted) ?: JSONObject()).toString()) }.onFailure { Log.e("rawafid", "config", it) }
     }
 
     /** الشبكات التي يستخدمها النفق الآن، بترتيب التفضيل. */
@@ -190,8 +204,12 @@ class Core(private val app: App) {
         if (_state.value.merging && now > (store.peaks[day] ?: 0.0)) store.peaks[day] = now
         checkCap()
         val apps = s.getJSONObject("apps").let { o -> o.keys().asSequence().associate { it.toInt() to o.getLong(it) } }
+        val vpn = s.optJSONObject("vpn")?.run {
+            VpnLive(when (getString("state")) { "up" -> LinkState.UP; "down" -> LinkState.DOWN; else -> LinkState.CHECKING }, getString("ip"), getString("country"),
+                if (getBoolean("measured")) getDouble("ping") else null, optJSONArray("via")?.let { a -> (0 until a.length()).map(a::getString) } ?: emptyList(), getDouble("rxRate") + getDouble("txRate"), getLong("since"), getString("err"), getLong("rx") + getLong("tx"))
+        }
         _state.update {
-            it.copy(privateDns = networks.privateDns, links = links, apps = apps, usage = copyUsage(), days = store.peaks.mapValues { p -> Day(p.value) }, history = if (visible) (it.history + now.toFloat()).takeLast(90) else it.history)
+            it.copy(vpn = vpn, privateDns = networks.privateDns, links = links, apps = apps, usage = copyUsage(), days = store.peaks.mapValues { p -> Day(p.value) }, history = if (visible) (it.history + now.toFloat()).takeLast(90) else it.history)
         }
     }
 
@@ -209,7 +227,7 @@ class Core(private val app: App) {
 
     private fun record(e: Event) {
         // تشغيل المراقبة وحدها لا يملأ السجل: أحداث الاتصال تُسجل أثناء الدمج فقط
-        if (_state.value.merging) { if (e.kind == "down") store.add(LocalDate.now().toString(), base(e.key), Usage(drops = 1)); store.addEvent(e); _state.update { it.copy(events = store.events) }; onEvent?.invoke(e) }
+        if (_state.value.merging) { if (e.kind == "down" && e.key != VPN) store.add(LocalDate.now().toString(), base(e.key), Usage(drops = 1)); store.addEvent(e); _state.update { it.copy(events = store.events) }; onEvent?.invoke(e) }
         refresh()
     }
 
@@ -220,11 +238,11 @@ class Core(private val app: App) {
     fun setMerging(on: Boolean) {
         _state.update { it.copy(merging = on) }
         store.wanted = on
-        scope.launch { pushLinks(); if (!on) { refresh(); store.saveUsage() }; nudge.trySend(Unit) }
+        scope.launch { pushConfig(); pushLinks(); if (!on) { refresh(); store.saveUsage() }; nudge.trySend(Unit) }
     }
 
     fun edit(f: (Prefs) -> Prefs) {
-        _state.update { it.copy(prefs = f(it.prefs)) }
+        _state.update { s -> s.copy(prefs = f(s.prefs).let { if (s.vpns.isEmpty()) it.withoutVpn() else if (s.vpns.none { v -> v.id == it.vpn }) it.copy(vpn = s.vpns[0].id) else it }) }
         scope.launch { store.savePrefs(_state.value.prefs); pushConfig(); pushLinks(); refresh() }
     }
 
@@ -262,6 +280,65 @@ class Core(private val app: App) {
             _state.update { it.copy(dnsTesting = false) }
         }
     }
+    // ---- VPN ----
+    fun draftVpn(text: String?, name: String = "") = _state.update { it.copy(vpnDraft = text?.let { t -> VpnDraft(t, name) }) }
+
+    /** يعيد وصف الإعداد، أو يرمي رمز الخطأ في رسالته. */
+    fun checkVpn(text: String) = JSONObject(Mobile.checkVPN(text))
+
+    fun addVpn(text: String, name: String): String {
+        val i = checkVpn(text)
+        val v = VpnProfile(java.util.UUID.randomUUID().toString(), name.trim().ifEmpty { i.getString("name").ifEmpty { i.getString("host") } }.take(40), i.getString("kind"), i.getString("host"))
+        store.vpns += Store.SavedVpn(v, text)
+        _state.update { it.copy(vpns = it.vpns + v, vpnDraft = null) }
+        edit { it.copy(vpn = v.id) }
+        testVpn(v.id)
+        return v.id
+    }
+
+    fun removeVpn(id: String) {
+        store.vpns = store.vpns.filter { it.profile.id != id }
+        _state.update { it.copy(vpns = it.vpns.filter { v -> v.id != id }, vpnTests = it.vpnTests - id) }
+        edit { it }
+    }
+
+    /** اتصال حقيقي بالخادم، ثم قراءة العنوان والدولة من خارجه. */
+    fun testVpn(id: String) {
+        val conf = store.vpns.find { it.profile.id == id }?.conf ?: return
+        if (id in _state.value.vpnTests && _state.value.vpnTests[id] == null) return
+        _state.update { it.copy(vpnTests = it.vpnTests + (id to null)) }
+        scope.launch(Dispatchers.IO) {
+            val r = runCatching { JSONObject(engine.testVPN(conf)).run { VpnTest(getString("ip"), getString("country"), getDouble("ping")) } }
+            withContext(one) {
+                r.onSuccess { t -> store.vpns = store.vpns.map { if (it.profile.id == id) Store.SavedVpn(it.profile.copy(ip = t.ip, country = t.country), it.conf) else it } }
+                _state.update { it.copy(vpnTests = it.vpnTests + (id to r), vpns = store.vpns.map { v -> v.profile }) }
+            }
+        }
+    }
+
+    /** من البلاطة والويدجت: بين الدمج العادي وكل شيء عبر VPN. */
+    fun toggleVpn() { if (_state.value.vpns.isNotEmpty()) edit { it.copy(exit = if (it.exit == VPN) "" else VPN) } }
+
+    // ---- فحص Wi-Fi المزدوج ----
+    private val wifiCheck = WifiCheck(app)
+    fun checkWifi(live: Boolean) {
+        if (_state.value.wifiTrying) return
+        _state.update { it.copy(wifi = wifiCheck.support(), wifiTrying = live, wifiTrial = if (live) null else it.wifiTrial) }
+        if (live) scope.launch { val t = wifiCheck.trial(); _state.update { it.copy(wifi = wifiCheck.support(), wifiTrial = t, wifiTrying = false) } }
+    }
+    fun wifiReport() = _state.value.run { wifiCheck.report(wifi ?: wifiCheck.support(), wifiTrial) }
+
+    private var toggled = 0L
+    /** تشغيل أو إيقاف من بلاطة أو ويدجت. الضغط المتكرر لا يبدأ مرتين. false: تلزم موافقة المستخدم من التطبيق. */
+    fun toggle(ctx: Context): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now - toggled < 900) return true
+        if (!_state.value.merging && android.net.VpnService.prepare(ctx) != null) return false
+        toggled = now
+        if (_state.value.merging) stop(ctx) else start(ctx)
+        return true
+    }
+
     fun cancelTest() = engine.cancelSpeedTest()
 
     fun start(ctx: Context) { ctx.startForegroundService(Intent(ctx, MergeService::class.java)) }
