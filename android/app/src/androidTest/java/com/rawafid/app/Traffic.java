@@ -24,11 +24,16 @@ public class Traffic extends ContentProvider {
             HttpURLConnection c = (HttpURLConnection) new URL(arg).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(15000);
-            long n = 0;
+            long n = 0, t0 = System.nanoTime();
+            int rate = extras == null ? 0 : extras.getInt("rate"); // بايت/ث، و0 دون حد
             StringBuilder head = new StringBuilder();
             try (InputStream i = c.getInputStream()) {
                 byte[] x = new byte[32768];
-                for (int k; (k = i.read(x)) > 0; n += k) if (head.length() < 2000) head.append(new String(x, 0, Math.min(k, 2000)));
+                for (int k; (k = i.read(x)) > 0; ) {
+                    n += k;
+                    if (head.length() < 2000) head.append(new String(x, 0, Math.min(k, 2000)));
+                    if (rate > 0) Thread.sleep(Math.max(0, n * 1000 / rate - (System.nanoTime() - t0) / 1000000));
+                }
             }
             c.disconnect();
             b.putLong("n", n);

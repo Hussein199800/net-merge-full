@@ -40,9 +40,9 @@ class RealTunnelTest {
         }
     }
     private var lastError = ""
-    private fun ask(method: String, arg: String) = app.contentResolver.call(Uri.parse("content://com.rawafid.app.test.traffic"), method, arg, null)!!.also { lastError = it.getString("e") ?: "" }
+    private fun ask(method: String, arg: String, rate: Int = 0) = app.contentResolver.call(Uri.parse("content://com.rawafid.app.test.traffic"), method, arg, android.os.Bundle().apply { putInt("rate", rate) })!!.also { lastError = it.getString("e") ?: "" }
     /** تنزيل من تطبيق آخر؛ يعيد عدد البايتات أو 0. */
-    private fun get(n: Int = 1_000_000) = ask("get", "https://speed.cloudflare.com/__down?bytes=$n").getLong("n")
+    private fun get(n: Int = 1_000_000, rate: Int = 0) = ask("get", "https://speed.cloudflare.com/__down?bytes=$n", rate).getLong("n")
     private val other by lazy { app.packageManager.getPackageUid("com.rawafid.app.test", 0) }
     private fun step(s: String) = Log.i("rawafid-test", s)
     private fun notifications() = app.getSystemService(NotificationManager::class.java).activeNotifications.map { it.notification.extras }
@@ -67,9 +67,9 @@ class RealTunnelTest {
 
         // الدمج: حركة تطبيق آخر تتوزع على الخطين وتصل كاملة
         val w = rx(WIFI); val c = rx(CELLULAR)
-        // ثمانية تنزيلات معاً، كما يفعل مدير تنزيل
+        // ثمانية تنزيلات معاً، كما يفعل مدير تنزيل. بسرعة محدودة كي تتزامن فعلاً: شبكة المحاكي تنهي كلاً منها قبل بدء التالي
         val sizes = java.util.Collections.synchronizedList(mutableListOf<Long>())
-        List(8) { kotlin.concurrent.thread { sizes += get(3_000_000) } }.forEach { it.join() }
+        List(8) { kotlin.concurrent.thread { sizes += get(3_000_000, 600_000) } }.forEach { it.join() }
         assertEquals(lastError, List(8) { 3_000_000L }, sizes.toList())
         val dw = rx(WIFI) - w; val dc = rx(CELLULAR) - c
         assertTrue("both used: wifi=$dw cell=$dc", dw > 3_000_000 && dc > 3_000_000 && dw + dc > 24_000_000)
@@ -128,9 +128,13 @@ class RealTunnelTest {
 
         // قاعدة تطبيق
         core.edit { it.copy(exit = "", rules = mapOf("com.rawafid.app.test" to CELLULAR)) }
-        val w3 = rx(WIFI)
+        // تطبيقات النظام الأخرى حرة في استخدام Wi-Fi، فنطرح ما عُدّ لها: كل ما بقي هو تسرب من تطبيقنا
+        fun others() = core.state.value.apps.filterKeys { it != other }.values.sum()
+        val w3 = rx(WIFI); val c3 = rx(CELLULAR); val o3 = others(); val m3 = core.state.value.apps[other] ?: 0
         repeat(3) { assertEquals(lastError, 1_000_000L, get()) }
-        (rx(WIFI) - w3).let { assertTrue("app rule: $it", it < 100_000) }
+        val dw3 = rx(WIFI) - w3; val dc3 = rx(CELLULAR) - c3; val do3 = others() - o3; val dm3 = (core.state.value.apps[other] ?: 0) - m3
+        step("app rule wifi=$dw3 cell=$dc3 otherApps=$do3 thisApp=$dm3")
+        assertTrue("app rule: wifi=$dw3 otherApps=$do3", dw3 - do3 < 100_000 && dc3 > 3_000_000 && dm3 > 3_000_000)
         core.edit { it.copy(rules = emptyMap()) }
 
         // انقطاع Wi-Fi وعودته أثناء الدمج
