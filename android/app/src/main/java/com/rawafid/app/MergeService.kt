@@ -155,6 +155,7 @@ class MergeTile : TileService() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
+        if (i.action != Intent.ACTION_BOOT_COMPLETED && i.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         if (c.core.state.value.prefs.startOnBoot && VpnService.prepare(c) == null) c.core.start(c)
     }
 }

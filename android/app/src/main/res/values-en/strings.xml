@@ -17,8 +17,6 @@
     <string name="st_one_sub">Connect a second line to benefit</string>
     <string name="st_none_sub">Turn on Wi-Fi or mobile data</string>
     <string name="same_net">Two lines share one internet subscription, so speed will not increase. Use another router or mobile data.</string>
-    <string name="total">Speed now</string>
-    <string name="up_speed">Upload %s</string>
     <string name="modes">Mode</string>
     <string name="m_balanced">Balanced</string>
     <string name="m_speed">Download</string>
@@ -35,7 +33,6 @@
     <string name="s_up">Working</string>
     <string name="s_down">No internet</string>
     <string name="s_login">Needs sign-in</string>
-    <string name="s_weak">Weak</string>
     <string name="s_excluded">Excluded</string>
     <string name="s_capped">Monthly limit reached</string>
     <string name="s_backup">Backup</string>
@@ -58,9 +55,6 @@
     <string name="connect">Connect</string>
     <string name="reconnect">Reconnect to %s</string>
     <string name="disconnect">Disconnect</string>
-    <string name="cancel">Cancel</string>
-    <string name="done">Done</string>
-    <string name="retry">Try again</string>
     <string name="ping">Ping</string>
     <string name="jitter">Jitter</string>
     <string name="loss">Loss</string>
@@ -93,7 +87,6 @@
     <string name="bank_tip">Give banking apps a fixed line. Some ask you to sign in again when the address changes.</string>
     <string name="apps_loading">Loading apps</string>
     <string name="no_match">No match</string>
-    <string name="month">Used this month</string>
     <string name="last14">Last 14 days</string>
     <string name="no_usage">Usage appears after you start merging</string>
     <string name="usage_note">Counts only traffic through Rawafid</string>

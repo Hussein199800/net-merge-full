@@ -29,7 +29,8 @@
             </intent-filter>
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
         </activity>
-        <service android:name=".MergeService" android:exported="false" android:foregroundServiceType="systemExempted"
+        <!-- systemExempted متاح لتطبيقات VPN دون أذونات المنبّه التي يطلبها lint -->
+        <service android:name=".MergeService" android:exported="false" android:foregroundServiceType="systemExempted" tools:ignore="ForegroundServicePermission"
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter><action android:name="android.net.VpnService" /></intent-filter>
         </service>

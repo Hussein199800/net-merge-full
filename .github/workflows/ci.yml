@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21, cache: gradle }
       - run: ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME scripts/build-engine.sh
-      - run: cd android && ./gradlew --no-daemon testDebugUnitTest assembleRelease assembleDebug assembleDebugAndroidTest
+      - run: cd android && ./gradlew --no-daemon testDebugUnitTest lintRelease assembleRelease assembleDebug assembleDebugAndroidTest
         env: { RAWAFID_SHOTS: "${{ github.workspace }}/shots" }
       - uses: actions/upload-artifact@v4
         with: { name: apk, path: "android/app/build/outputs/apk/**/*.apk" }

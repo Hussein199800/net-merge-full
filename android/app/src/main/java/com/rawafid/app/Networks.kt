@@ -120,7 +120,8 @@ class Networks(private val ctx: Context, private val onChange: (List<Net>) -> Un
 
     /** Android 13+ على أجهزة تسمح بشبكتي إنترنت: نطلب نطاقاً لكل منهما. تجاهل الفشل آمن. */
     private fun holdBands(on: Boolean) {
-        val ok = on && Build.VERSION.SDK_INT >= 33 && wm?.isStaConcurrencyForMultiInternetSupported == true
+        if (Build.VERSION.SDK_INT < 33) return
+        val ok = on && wm?.isStaConcurrencyForMultiInternetSupported == true
         for ((n, band) in listOf("b2" to ScanResult.WIFI_BAND_24_GHZ, "b5" to ScanResult.WIFI_BAND_5_GHZ)) {
             if (!ok) release(n)
             else if (n !in holds) runCatching {

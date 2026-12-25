@@ -17,8 +17,6 @@
     <string name="st_one_sub">صل خطاً ثانياً لتبدأ الفائدة</string>
     <string name="st_none_sub">شغّل Wi-Fi أو بيانات الهاتف</string>
     <string name="same_net">خطّان على اشتراك الإنترنت نفسه، فلن تزيد السرعة. استخدم راوتراً آخر أو بيانات الهاتف.</string>
-    <string name="total">السرعة الآن</string>
-    <string name="up_speed">رفع %s</string>
     <string name="modes">الوضع</string>
     <string name="m_balanced">متوازن</string>
     <string name="m_speed">تنزيل</string>
@@ -35,7 +33,6 @@
     <string name="s_up">يعمل</string>
     <string name="s_down">لا إنترنت</string>
     <string name="s_login">يحتاج تسجيل دخول</string>
-    <string name="s_weak">ضعيف</string>
     <string name="s_excluded">مستبعد من الدمج</string>
     <string name="s_capped">بلغ حد الشهر</string>
     <string name="s_backup">احتياطي</string>
@@ -58,9 +55,6 @@
     <string name="connect">اتصال</string>
     <string name="reconnect">إعادة الاتصال بـ %s</string>
     <string name="disconnect">قطع</string>
-    <string name="cancel">إلغاء</string>
-    <string name="done">تم</string>
-    <string name="retry">حاول مجدداً</string>
     <string name="ping">الاستجابة</string>
     <string name="jitter">التذبذب</string>
     <string name="loss">الفقد</string>
@@ -93,7 +87,6 @@
     <string name="bank_tip">لتطبيقات البنوك اختر خطاً ثابتاً، فبعضها يطلب الدخول مجدداً إذا تغير العنوان.</string>
     <string name="apps_loading">جارٍ تحميل التطبيقات</string>
     <string name="no_match">لا توجد نتيجة</string>
-    <string name="month">استهلاك هذا الشهر</string>
     <string name="last14">آخر 14 يوماً</string>
     <string name="no_usage">يظهر الاستهلاك بعد تشغيل الدمج</string>
     <string name="usage_note">يحسب ما مر عبر روافد فقط</string>

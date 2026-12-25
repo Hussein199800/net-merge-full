@@ -1,0 +1,28 @@
+# يُشغَّل يدوياً. يحتاج السرّين RAWAFID_KEYSTORE_BASE64 وRAWAFID_KEYSTORE_PASSWORD. لا نشر تلقائي.
+name: release
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - name: Signing key
+        env: { KEY: "${{ secrets.RAWAFID_KEYSTORE_BASE64 }}" }
+        run: |
+          [ -n "$KEY" ] || { echo "::error::RAWAFID_KEYSTORE_BASE64 غير مضبوط"; exit 1; }
+          echo "$KEY" | base64 -d > "$RUNNER_TEMP/k.jks"
+      - run: ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME scripts/build-engine.sh
+      - run: cd android && ./gradlew --no-daemon testDebugUnitTest assembleRelease
+        env:
+          RAWAFID_KEYSTORE: ${{ runner.temp }}/k.jks
+          RAWAFID_KEYSTORE_PASSWORD: ${{ secrets.RAWAFID_KEYSTORE_PASSWORD }}
+      - run: rm -f "$RUNNER_TEMP/k.jks"; cd android/app/build/outputs/apk/release && sha256sum *.apk > SHA256SUMS
+        if: always()
+      - uses: actions/upload-artifact@v4
+        with: { name: rawafid, path: android/app/build/outputs/apk/release }
