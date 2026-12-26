@@ -40,6 +40,8 @@ class RealTunnelTest {
         }
     }
     private var lastError = ""
+    /** الإعداد يصل إلى المحرك على خيط آخر؛ ننتظره قبل السؤال. */
+    private fun edit(f: (Prefs) -> Prefs) { core.edit(f); Thread.sleep(500) }
     private fun ask(method: String, arg: String, rate: Int = 0) = app.contentResolver.call(Uri.parse("content://com.rawafid.app.test.traffic"), method, arg, android.os.Bundle().apply { putInt("rate", rate) })!!.also { lastError = it.getString("e") ?: "" }
     /** تنزيل من تطبيق آخر؛ يعيد عدد البايتات أو 0. */
     private fun get(n: Int = 1_000_000, rate: Int = 0) = ask("get", "https://speed.cloudflare.com/__down?bytes=$n", rate).getLong("n")
@@ -67,7 +69,7 @@ class RealTunnelTest {
         assertEquals("kind", runCatching { core.checkVpn("vless://a@b:1") }.exceptionOrNull()?.message)
         val a = add(wg, "WG")
         core.state.value.vpnTests[a]!!.getOrThrow()
-        core.edit { it.copy(exit = VPN) }
+        edit { it.copy(exit = VPN) }
         wait("vpn up", 30) { core.state.value.vpn?.state == LinkState.UP }
         val b0 = core.state.value.vpn!!.bytes
         repeat(3) { assertEquals(lastError, 1_000_000L, get()) }
@@ -134,7 +136,7 @@ class RealTunnelTest {
         sh("appops set ${app.packageName} ACTIVATE_VPN allow")
         if (android.os.Build.VERSION.SDK_INT >= 33) sh("pm grant ${app.packageName} android.permission.POST_NOTIFICATIONS")
         sh("svc wifi enable"); sh("svc data enable")
-        core.edit { Prefs(lang = "en", mode = Mode.SPEED) }
+        edit { Prefs(lang = "en", mode = Mode.SPEED) }
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
         wait("internet before merging", 60) { get(1000) == 1000L }
@@ -163,7 +165,7 @@ class RealTunnelTest {
         assertEquals(1, n.actions.size)
 
         // عنوان خروج واحد
-        core.edit { it.copy(exit = CELLULAR) }
+        edit { it.copy(exit = CELLULAR) }
         val w1 = rx(WIFI); val c1 = rx(CELLULAR)
         repeat(4) { assertEquals(lastError, 1_000_000L, get()) }
         val dw1 = rx(WIFI) - w1; val dc1 = rx(CELLULAR) - c1
@@ -171,11 +173,11 @@ class RealTunnelTest {
         shot("exit")
 
         // موقع محدد يخالف عنوان الخروج، بالاسم الحقيقي القادم من DNS
-        core.edit { it.copy(sites = mapOf("cloudflare.com" to WIFI)) }
+        edit { it.copy(sites = mapOf("cloudflare.com" to WIFI)) }
         val w2 = rx(WIFI)
         repeat(3) { assertEquals(lastError, 1_000_000L, get()) }
         assertTrue("site rule", rx(WIFI) - w2 > 3_000_000)
-        core.edit { it.copy(sites = emptyMap()) }
+        edit { it.copy(sites = emptyMap()) }
         step("exit wifi=$dw1 cell=$dc1; site rule ok")
 
         // DNS المختار: كل خادم جاهز يُقاس فعلاً، والعائلي يحجب فنعرف أن السؤال مر منه
@@ -184,28 +186,28 @@ class RealTunnelTest {
         step("dns ms: ${core.state.value.dnsTests}")
         assertTrue("${core.state.value.dnsTests}", core.state.value.dnsTests.values.count { it != null } >= 3)
         val normal = ask("dns", "malware.testcategory.com").getString("r")
-        core.edit { it.copy(dns = "family") }
+        edit { it.copy(dns = "family") }
         val blocked = ask("dns", "nudity.testcategory.com").getString("r")
         step("dns normal=$normal family=$blocked ($lastError)")
         assertEquals("0.0.0.0", blocked)
-        core.edit { it.copy(dnsEncrypted = false) }
+        edit { it.copy(dnsEncrypted = false) }
         assertEquals("0.0.0.0", ask("dns", "phishing.testcategory.com").getString("r"))
-        core.edit { it.copy(dns = "192.0.2.1") } // لا يجيب: لا رجوع صامتاً إلى خادم آخر
+        edit { it.copy(dns = "192.0.2.1") } // لا يجيب: لا رجوع صامتاً إلى خادم آخر
         assertEquals(null, ask("dns", "never-${System.nanoTime()}.example.com").getString("r"))
-        core.edit { it.copy(dns = "", dnsEncrypted = true) }
+        edit { it.copy(dns = "", dnsEncrypted = true) }
 
         // انقطاع الخط المختار: الصارم يمنع، وغير الصارم يكمل من الآخر
-        core.edit { it.copy(strict = true) }
+        edit { it.copy(strict = true) }
         sh("svc data disable")
         wait("cell gone") { link(CELLULAR)?.usable != true }
         assertEquals("strict must not leak", 0L, get(1000))
-        core.edit { it.copy(strict = false) }
+        edit { it.copy(strict = false) }
         wait("falls back to wifi") { get() == 1_000_000L }
         sh("svc data enable")
         wait("cell back", 60) { link(CELLULAR)?.usable == true }
 
         // قاعدة تطبيق
-        core.edit { it.copy(exit = "", rules = mapOf("com.rawafid.app.test" to CELLULAR)) }
+        edit { it.copy(exit = "", rules = mapOf("com.rawafid.app.test" to CELLULAR)) }
         // تطبيقات النظام الأخرى حرة في استخدام Wi-Fi، فنطرح ما عُدّ لها: كل ما بقي هو تسرب من تطبيقنا
         fun others() = core.state.value.apps.filterKeys { it != other }.values.sum()
         val w3 = rx(WIFI); val c3 = rx(CELLULAR); val o3 = others(); val m3 = core.state.value.apps[other] ?: 0
@@ -213,7 +215,7 @@ class RealTunnelTest {
         val dw3 = rx(WIFI) - w3; val dc3 = rx(CELLULAR) - c3; val do3 = others() - o3; val dm3 = (core.state.value.apps[other] ?: 0) - m3
         step("app rule wifi=$dw3 cell=$dc3 otherApps=$do3 thisApp=$dm3")
         assertTrue("app rule: wifi=$dw3 otherApps=$do3", dw3 - do3 < 100_000 && dc3 > 3_000_000 && dm3 > 3_000_000)
-        core.edit { it.copy(rules = emptyMap()) }
+        edit { it.copy(rules = emptyMap()) }
 
         // انقطاع Wi-Fi وعودته أثناء الدمج
         sh("svc wifi disable")
@@ -225,7 +227,7 @@ class RealTunnelTest {
 
         // الحد الشهري: يتوقف خط البيانات وحده ويُسجل الحدث
         val day = java.time.LocalDate.now().toString()
-        core.edit { it.copy(cellCapGb = 5) }
+        edit { it.copy(cellCapGb = 5) }
         core.store.add(day, CELLULAR, Usage(5_000_000_000, 0))
         wait("cap reached") { link(CELLULAR)?.capped == true }
         val c4 = rx(CELLULAR)
@@ -233,7 +235,7 @@ class RealTunnelTest {
         (rx(CELLULAR) - c4).let { assertTrue("cap: $it", it < 100_000) }
         assertTrue(core.state.value.events.any { it.kind == "capped" })
         core.store.add(day, CELLULAR, Usage(-5_000_000_000, 0))
-        core.edit { it.copy(cellCapGb = 0) }
+        edit { it.copy(cellCapGb = 0) }
         wait("cap lifted") { link(CELLULAR)?.usable == true }
 
         // التقارير: ما عددناه موجود فيها، ومنه الانقطاعات ومدة الاتصال

@@ -2,7 +2,7 @@
 # يشغّل اختبار النفق الحقيقي على محاكٍ متصل، ثم يتأكد أن نسخة release تعمل.
 set -u
 adb() { timeout 120 adb "$@"; } # محاكٍ متجمد لا يعلق الجولة كلها
-P=com.rawafid.app; mkdir -p emu; ok=0
+P=com.rawafid.app; rm -rf emu; mkdir -p emu; ok=0
 adb install -r -g apk/debug/app-x86_64-debug.apk && adb install -r -t apk/androidTest/debug/*.apk || exit 1
 # للتشخيص فقط: هل بيانات الهاتف متصلة في هذه الصورة؟ لا نطفئ Wi-Fi هنا، فذلك علّق محاكي Android 14
 timeout 20 adb shell svc data enable
@@ -13,7 +13,8 @@ chmod +x apk/labvpn; apk/labvpn 51820 10.0.2.2:51820 wg.conf & srv=$!
 ss-server -s 0.0.0.0 -p 18388 -k lab-only -m chacha20-ietf-poly1305 -u >ss.log 2>&1 & srv="$srv $!"
 timeout 900 adb logcat > emu/live.txt & srv="$srv $!"
 (while sleep 3; do echo "$(date +%T) free=$(free -m | awk '/Mem/{print $7}')MB $(ps -C qemu-system-x86_64,qemu-system-x86_64-headless,netsimd -o comm=,rss= | xargs)"; done > emu/host.txt) & srv="$srv $!"
-trap 'kill $srv 2>/dev/null' EXIT
+# emu/died: توقفت عملية المحاكي نفسها. هذه وحدها تستحق إعادة، لا فشل الاختبار
+trap 'kill $srv 2>/dev/null; pgrep -f qemu-system >/dev/null || touch emu/died' EXIT
 sleep 2; [ -s wg.conf ] || { echo "no WireGuard server"; exit 1; }
 ss="ss://$(printf 'chacha20-ietf-poly1305:lab-only' | base64 -w0)@10.0.2.2:18388"
 timeout 480 adb shell am instrument -w -e wg "$(base64 -w0 wg.conf)" -e ss "$(printf %s "$ss" | base64 -w0)" $P.test/androidx.test.runner.AndroidJUnitRunner | tee emu/result.txt

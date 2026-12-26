@@ -51,14 +51,30 @@ jobs:
           sudo apt-get update && sudo apt-get install -y shadowsocks-libev
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        id: emu
+        continue-on-error: true
         timeout-minutes: 20
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.api == 34 && 'google_apis' || 'default' }} # صورة default للإصدار 34 بلا بيانات هاتف
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -show-kernel
+          script: bash scripts/emulator-test.sh
+      - id: died
+        if: steps.emu.outcome == 'failure'
+        run: |
+          if [ -f emu/died ]; then echo "::warning::emulator process died, retrying"; echo died=yes >> "$GITHUB_OUTPUT"; cp -r emu emu-first; else echo "test failed"; exit 1; fi
+      - uses: reactivecircus/android-emulator-runner@v2
+        if: steps.emu.outcome == 'failure' && steps.died.outputs.died == 'yes'
+        timeout-minutes: 20
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.api == 34 && 'google_apis' || 'default' }} # صورة default للإصدار 34 بلا بيانات هاتف
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -show-kernel
           script: bash scripts/emulator-test.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "emulator-${{ matrix.api }}", path: emu }
+        with: { name: "emulator-${{ matrix.api }}", path: "emu*" }
