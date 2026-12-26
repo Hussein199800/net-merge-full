@@ -86,7 +86,8 @@ class RealTunnelTest {
         wait("back on WG", 40) { get() == 1_000_000L }
 
         // Shadowsocks: الدمج وVPN معاً، فتمر التنزيلات من الخطين وبعنوان الخادم
-        core.state.value.vpnTests[add(ss, "SS")]!!.getOrThrow()
+        val b = add(ss, "SS")
+        core.state.value.vpnTests[b]!!.getOrThrow()
         wait("ss up", 30) { core.state.value.vpn?.state == LinkState.UP }
         val w = rx(WIFI); val c = rx(CELLULAR); val v = core.state.value.vpn!!.bytes
         val sizes = java.util.Collections.synchronizedList(mutableListOf<Long>())
