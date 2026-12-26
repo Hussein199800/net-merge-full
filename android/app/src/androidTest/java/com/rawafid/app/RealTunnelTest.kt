@@ -93,11 +93,11 @@ class RealTunnelTest {
         wait("ss up", 30) { core.state.value.vpn?.state == LinkState.UP }
         val w = rx(WIFI); val c = rx(CELLULAR); val v = core.state.value.vpn!!.bytes
         val sizes = java.util.Collections.synchronizedList(mutableListOf<Long>())
-        List(8) { kotlin.concurrent.thread { sizes += get(3_000_000, 600_000) } }.forEach { it.join() }
-        assertEquals(lastError, List(8) { 3_000_000L }, sizes.toList())
+        List(20) { kotlin.concurrent.thread { sizes += get(3_000_000, 600_000) } }.forEach { it.join() }
+        assertEquals(lastError, List(20) { 3_000_000L }, sizes.toList())
         val dw = rx(WIFI) - w; val dc = rx(CELLULAR) - c; val dv = core.state.value.vpn!!.bytes - v
         step("vpn wg=$moved; ss wifi=$dw cell=$dc vpn=$dv")
-        assertTrue("merged through vpn: wifi=$dw cell=$dc vpn=$dv", dw > 3_000_000 && dc > 3_000_000 && dv > 24_000_000)
+        assertTrue("merged through vpn: wifi=$dw cell=$dc vpn=$dv", dw > 3_000_000 && dc > 3_000_000 && dv > 60_000_000)
         shot("vpn-ss")
 
         // البلاطة الثانية: العودة إلى الدمج العادي ثم إلى VPN
@@ -147,13 +147,13 @@ class RealTunnelTest {
 
         // الدمج: حركة تطبيق آخر تتوزع على الخطين وتصل كاملة
         val w = rx(WIFI); val c = rx(CELLULAR)
-        // ثمانية تنزيلات معاً، كما يفعل مدير تنزيل. بسرعة محدودة كي تتزامن فعلاً: شبكة المحاكي تنهي كلاً منها قبل بدء التالي
+        // عشرون تنزيلاً معاً (الخط المقيس سريعاً يأخذ الأولى إذا كان الآخر مشغولاً بحركة خلفية، انظر TestSpreadReachesUnmeasuredLine)، كما يفعل مدير تنزيل. بسرعة محدودة كي تتزامن فعلاً: شبكة المحاكي تنهي كلاً منها قبل بدء التالي
         val sizes = java.util.Collections.synchronizedList(mutableListOf<Long>())
-        List(8) { kotlin.concurrent.thread { sizes += get(3_000_000, 600_000) } }.forEach { it.join() }
-        assertEquals(lastError, List(8) { 3_000_000L }, sizes.toList())
+        List(20) { kotlin.concurrent.thread { sizes += get(3_000_000, 600_000) } }.forEach { it.join() }
+        assertEquals(lastError, List(20) { 3_000_000L }, sizes.toList())
         val dw = rx(WIFI) - w; val dc = rx(CELLULAR) - c
-        assertTrue("both used: wifi=$dw cell=$dc", dw > 3_000_000 && dc > 3_000_000 && dw + dc > 24_000_000)
-        assertTrue("traffic attributed to the app", (core.state.value.apps[other] ?: 0) > 24_000_000)
+        assertTrue("both used: wifi=$dw cell=$dc", dw > 3_000_000 && dc > 3_000_000 && dw + dc > 60_000_000)
+        assertTrue("traffic attributed to the app", (core.state.value.apps[other] ?: 0) > 60_000_000)
         shot("merged")
         step("merged wifi=$dw cell=$dc")
 
