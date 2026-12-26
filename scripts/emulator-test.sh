@@ -12,13 +12,14 @@ adb logcat -c
 chmod +x apk/labvpn; apk/labvpn 51820 10.0.2.2:51820 wg.conf & srv=$!
 ss-server -s 0.0.0.0 -p 18388 -k lab-only -m chacha20-ietf-poly1305 -u >ss.log 2>&1 & srv="$srv $!"
 timeout 900 adb logcat > emu/live.txt & srv="$srv $!"
+(while sleep 3; do echo "$(date +%T) free=$(free -m | awk '/Mem/{print $7}')MB $(ps -C qemu-system-x86_64,qemu-system-x86_64-headless,netsimd -o comm=,rss= | xargs)"; done > emu/host.txt) & srv="$srv $!"
 trap 'kill $srv 2>/dev/null' EXIT
 sleep 2; [ -s wg.conf ] || { echo "no WireGuard server"; exit 1; }
 ss="ss://$(printf 'chacha20-ietf-poly1305:lab-only' | base64 -w0)@10.0.2.2:18388"
 timeout 480 adb shell am instrument -w -e wg "$(base64 -w0 wg.conf)" -e ss "$(printf %s "$ss" | base64 -w0)" $P.test/androidx.test.runner.AndroidJUnitRunner | tee emu/result.txt
 grep -q "^OK (" emu/result.txt || ok=1
 adb pull /sdcard/Android/data/$P/files emu/ 2>/dev/null
-adb logcat -d > emu/logcat.txt || { echo "device not answering; last lines:"; cp emu/live.txt emu/logcat.txt; tail -25 emu/live.txt; }
+adb logcat -d > emu/logcat.txt || { echo "device not answering; last lines:"; cp emu/live.txt emu/logcat.txt; tail -25 emu/live.txt; tail -12 emu/host.txt; sudo dmesg | tail -25; }
 grep -E " rawafid|AndroidRuntime|GoLog" emu/logcat.txt | tail -60
 
 # release: مصغّر بـ R8، فنتأكد أن المحرك والواجهة يعملان فيه أيضاً
