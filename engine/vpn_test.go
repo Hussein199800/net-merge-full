@@ -99,8 +99,11 @@ func TestVPNRoutes(t *testing.T) {
 		t.Fatal("tunnel used before it was chosen")
 	}
 	l.e.SetConfig(Config{Mode: "speed", Exit: VPNKey, VPN: conf, Rules: map[int]string{9: "wifi"}})
-	l.wait("vpn up", 10*time.Second, func() bool { return l.e.Snapshot().VPN.State == "up" })
+	// المفتاح نفسه استُعمل قبل لحظة في TestVPN: قد يتجاهل الخادم أول مصافحة، وWireGuard يعيدها كل 5 ثوانٍ. نسمح بثلاث
 	t0 := time.Now()
+	l.wait("vpn up", 17*time.Second, func() bool { return l.e.Snapshot().VPN.State == "up" })
+	t.Logf("tunnel up after %.1fs", time.Since(t0).Seconds())
+	t0 = time.Now()
 	g, err := l.fetch(site)
 	if err != nil || sha256.Sum256(g) != sha256.Sum256(data) {
 		t.Fatalf("len %d %v", len(g), err)
